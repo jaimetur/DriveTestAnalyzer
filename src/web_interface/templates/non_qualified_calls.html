@@ -143,7 +143,7 @@
       <div class="nq-filter-grid" data-nq-filter-host="tool">
         <label>Global Status<em class="nq-filter-alias">Analysis Finished</em><select data-nq-filter="status" data-multiselect-exclude multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="Global Status"></select></label>
         <label title="Whether the status follows the Status Rules or was set by hand">Status Set<select data-nq-filter="status_mode" data-multiselect-exclude multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="Status Set"></select></label>
-        <label title="How far each call has been followed up: attended or not, stalled, closed, with a team, an analyst, comments or a root cause">Follow-up<select data-nq-filter="state" multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="Follow-up"></select></label>
+        <label title="How far each call has been followed up: attended or not, open, stalled, analysed, closed, with a team, an analyst, comments or a root cause">Follow-up<select data-nq-filter="state" multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="Follow-up"></select></label>
       </div>
       </section>
       <section class="nq-filter-card nq-filter-source-card" data-nq-origin="analyst" data-nq-filter-card="analyst">
@@ -165,7 +165,7 @@
       <div id="nq-cdr-column-filters" hidden></div>
       <div class="nq-filter-row">
         <label class="nq-search">Search<input type="search" id="nq-search" placeholder="Operator, city, cell, failure or comment text…" autocomplete="off"></label>
-        <label class="nq-toggle"><input type="checkbox" data-nq-flag="open_only"> Open calls only</label>
+        <label class="nq-toggle" title="The calls not analysed yet: Analysis Finished, Under Implementation, Under Planning and Closed are left out"><input type="checkbox" data-nq-flag="open_only"> Open calls only</label>
         <label class="nq-toggle"><input type="checkbox" data-nq-flag="mine"> Assigned to me</label>
         <label class="nq-toggle"><input type="checkbox" data-nq-flag="without_comments"> Without comments</label>
         <button type="button" class="nq-secondary-action" id="nq-reset">Reset Filters</button>
@@ -374,7 +374,7 @@
     <div class="collapsible-panel-body">
       <div class="nq-active-filters" data-nq-active-filters hidden></div>
       <div class="nq-progress-head">
-        <p class="nq-hint">How the filtered calls in a queue of the NQ Prioritization are being followed up: their distribution, how many were attended, moved between statuses, closed and reopened in each period, the age of open calls and the workload of teams, analysts and users. The tracked calls (in no queue) wait for nobody: they are counted apart, in Tracked and the Tracked backlog.</p>
+        <p class="nq-hint">How the filtered calls in a queue of the NQ Prioritization are being followed up: their distribution, how many were attended, moved between statuses, analysed and closed in each period, the age of the open calls (not analysed yet) and the workload of teams, analysts and users. The tracked calls (in no queue) wait for nobody: they are counted apart, in Tracked and the Tracked backlog.</p>
         <label class="nq-page-size">Periods<select id="nq-granularity"><option value="week" selected>Week</option><option value="month">Month</option><option value="quarter">Quarter</option><option value="year">Year</option></select></label>
       </div>
       <div class="nq-kpis" id="nq-progress-kpis"></div>

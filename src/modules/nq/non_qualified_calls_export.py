@@ -30,7 +30,7 @@ FILTER_LABELS = (
     ('rca_match', 'RCA → Selected Root Category'), ('version', 'CDR Version'),
 )
 STATE_LABELS = {
-    'closed': 'Closed', 'attended': 'Attended', 'not_attended': 'Not attended', 'with_team': 'With team',
+    'closed': 'Closed', 'open': 'Open', 'analysed': 'Analysed', 'queued_analysed': 'Analysed in a queue', 'attended': 'Attended', 'not_attended': 'Not attended', 'with_team': 'With team',
     'assigned': 'Assigned', 'commented': 'Commented', 'labelled': 'With a root cause', 'suggested': 'Suggested root cause',
 }
 FLAG_LABELS = {'open_only': 'Open calls only', 'without_comments': 'Without comments'}
@@ -120,6 +120,7 @@ def summary_table(summary: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
     return ['Indicator', 'Calls', 'Share'], [
         ['Non-Qualified Calls', f'{total:,}', '100%' if total else '0%'],
         ['Open', f"{summary['open']:,}", _share(summary['open'], total)],
+        ['Analysed', f"{summary['analysed']:,}", _share(summary['analysed'], total)],
         ['Closed', f"{summary['closed']:,}", _share(summary['closed'], total)],
         ['Attended', f"{summary.get('attended', 0):,}", _share(summary.get('attended', 0), total)],
         ['With Team', f"{summary['with_team']:,}", _share(summary['with_team'], total)],
@@ -147,14 +148,15 @@ def progress_summary_table(summary: dict[str, Any]) -> tuple[list[str], list[lis
         ['Under Implementation (being evaluated or implemented)', f"{summary.get('under_implementation', 0):,}"],
         ['Under Planning (the measure planned)', f"{summary.get('under_planning', 0):,}"],
         ['Attended (followed up, in any later status)', f"{summary['attended']:,}"],
-        ['Open', f"{summary['open']:,}"],
+        ['Open (not analysed yet)', f"{summary['open']:,}"],
+        ['Analysed (closed or not)', f"{summary['analysed']:,}"],
         ['Closed', f"{summary['closed']:,}"],
-        ['Closure rate (calls in a queue)', f"{summary['closure_rate']:.1f}%"],
+        ['Analysis rate (calls in a queue)', f"{summary['analysis_rate']:.1f}%"],
         ['Comments', f"{summary['comments']:,}"],
         ['Follow-up changes', f"{summary['changes']:,}"],
         ['Contributors', f"{summary['contributors']:,}"],
         ['Average days from the call to its first follow-up', _days(summary['avg_days_to_first_follow_up'])],
-        ['Average days from the call to its closing', _days(summary['avg_days_to_close'])],
+        ['Average days from the call to the end of its analysis', _days(summary['avg_days_to_analyse'])],
         ['Tracked (in no queue), left out of the other indicators', f"{summary.get('total', 0) - summary.get('queued', 0):,}"],
         ['Not attended yet, tracked (in no queue)', f"{summary.get('not_attended_out_of_queue', 0):,}"],
     ]
@@ -163,16 +165,16 @@ def progress_summary_table(summary: dict[str, Any]) -> tuple[list[str], list[lis
 def timeline_table(progress: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
     statuses = progress['statuses']
     columns = ['Period', 'Detected', 'Attended', 'Comments', *[f'→ {status}' for status in statuses],
-               'Closed', 'Reopened', 'Queue backlog', 'Tracked backlog', 'Avg days to close']
+               'Analysed', 'Back to analysis', 'Closed', 'Reopened', 'Queue backlog', 'Tracked backlog', 'Avg days to analyse']
     rows = [[period['period'], str(period['detected']), str(period['attended']), str(period['comments']),
              *[str(period['statuses'].get(status, 0)) for status in statuses],
-             str(period['closed']), str(period['reopened']), str(period.get('queued_backlog', 0)), str(period.get('tracked_backlog', 0)), _days(period['avg_days_to_close'])]
+             str(period['analysed']), str(period['requeued']), str(period['closed']), str(period['reopened']), str(period.get('queued_backlog', 0)), str(period.get('tracked_backlog', 0)), _days(period['avg_days_to_analyse'])]
             for period in progress['periods']]
     return columns, rows
 
 
 def workload_table(title: str, rows: list[dict[str, Any]]) -> tuple[list[str], list[list[str]]]:
-    return [title, 'Open', 'Analysed', 'Closed', 'Total'], [[row['name'], str(row['open']), str(row.get('analysed', 0)), str(row['closed']),
+    return [title, 'In queue', 'Analysed', 'Closed', 'Total'], [[row['name'], str(row['open']), str(row.get('analysed', 0)), str(row['closed']),
                                                            str(row['total'])] for row in rows]
 
 
@@ -247,19 +249,19 @@ def _timeline_chart_slide(presentation: Presentation, progress: dict[str, Any]) 
     periods = progress['periods'][-24:]
     if not periods:
         return
-    slide = _slide(presentation, f"Attended and Closed per {GRANULARITY_LABELS.get(progress['granularity'], 'Week')}",
+    slide = _slide(presentation, f"Detected and Analysed per {GRANULARITY_LABELS.get(progress['granularity'], 'Week')}",
                    'The latest 24 periods')
     left, top, width, height = _content_frame(slide)
     data = CategoryChartData()
     data.categories = [period['period'] for period in periods]
-    for key, label in (('detected', 'Detected'), ('attended', 'Attended'), ('closed', 'Closed')):
+    for key, label in (('detected', 'Detected'), ('analysed', 'Analysed')):
         data.add_series(label, [period[key] for period in periods])
     chart = slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(left), Inches(top), Inches(width), Inches(height), data).chart
     chart.has_legend = True
     chart.legend.position = XL_LEGEND_POSITION.TOP
     chart.legend.include_in_layout = False
     chart.legend.font.size = Pt(10)
-    for series, color in zip(chart.series, ('8A6B76', 'E08A1E', '2E8B57'), strict=False):
+    for series, color in zip(chart.series, ('8A6B76', '2E8B57'), strict=False):
         series.format.fill.solid()
         series.format.fill.fore_color.rgb = RGBColor.from_string(color)
     chart.category_axis.tick_labels.font.size = Pt(9)

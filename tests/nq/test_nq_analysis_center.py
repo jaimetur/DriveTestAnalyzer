@@ -525,9 +525,12 @@ def test_lifecycle_and_rca_insights_compare_the_three_sources(client, tmp_path):
     assert lifecycle['rca']['identified'] + lifecycle['rca']['not_identified'] == lifecycle['queued']
     assert all(sum(item['count'] for item in phase['items']) + phase['empty'] == lifecycle['queued'] for phase in lifecycle['phases'])
     assert pipeline['Under Analysis'] == 2 and 'Open' not in pipeline and pipeline['Not Attended'] == 1
-    # Open is the sum of the statuses of the calls somebody has (assigned or attended) not closed yet.
-    assert lifecycle['open_statuses'] == ['Assigned', 'Under Analysis', 'Analysis Finished', 'Under Implementation', 'Under Planning']
-    assert lifecycle['open'] + lifecycle['open_tracked'] == sum(pipeline[name] for name in lifecycle['open_statuses'])
+    # Open: the statuses of the calls not analysed yet; Analysed: the others, the closed one among them (ticket #306).
+    assert lifecycle['open_statuses'] == ['Not Attended', 'Assigned', 'Under Analysis']
+    assert lifecycle['analysed_statuses'] == ['Analysis Finished', 'Under Implementation', 'Under Planning', 'Closed']
+    for group in ('open', 'analysed'):
+        assert lifecycle[group] + lifecycle[f'{group}_tracked'] == sum(pipeline[name] for name in lifecycle[f'{group}_statuses'])
+    assert lifecycle['open'] + lifecycle['analysed'] == lifecycle['queued']
     # Not Attended: the calls in the first status, with its colour.
     waiting = lifecycle['not_attended']
     assert waiting['status'] == 'Not Attended' and waiting['color'] == '#9aa5ad'
@@ -551,6 +554,10 @@ def test_lifecycle_and_rca_insights_compare_the_three_sources(client, tmp_path):
     # Open: the calls the Open card counts, in one filter.
     assert query(client, filters={'state': ['open']})['total'] == life['open'] + life['open_tracked']
     assert query(client, filters={'state': ['open']})['total'] == query(client, filters={'status': life['open_statuses']})['total']
+    # A status whose name starts with Not is that status, not every other one.
+    assert query(client, filters={'status': ['Not Attended']})['total'] == pipeline['Not Attended'] == 1
+    assert query(client, filters={'open_only': True})['total'] == life['open'] + life['open_tracked']
+    assert query(client, filters={'state': ['analysed']})['total'] == life['analysed'] + life['analysed_tracked']
     phases = {phase['key']: phase for phase in lifecycle['phases']}
     # (An attended call Under Analysis without an Analysis Status counts as Ongoing too, as its status says.)
     assert next(item['count'] for item in phases['analysis_status']['items'] if item['value'] == 'Ongoing') == 2
@@ -2021,6 +2028,22 @@ def test_the_progress_view_counts_the_statuses_the_rules_set(client, tmp_path):
     # The moves to a closed status are the Closed column, not one of their own; the days to close count from the call.
     assert 'Closed' not in progress['statuses'] and 'Under Implementation' in progress['statuses']
     assert progress['summary']['avg_days_to_close'] > 1
+    # Both calls are analysed, the one Under Implementation too: they leave the backlog and are not open any more (ticket
+    # #306), in every panel.
+    summary, last = progress['summary'], progress['periods'][-1]
+    assert (summary['open'], summary['queued_analysed'], summary['queued_closed']) == (len(calls) - 2, 2, 1)
+    assert sum(period['analysed'] for period in progress['periods']) == 2 and last['queued_backlog'] == summary['open']
+    assert summary['avg_days_to_analyse'] > 1 and sum(item['count'] for item in progress['aging']) == summary['open']
+    assert sum(row['open'] for row in progress['teams']) == summary['open']
+    listed = query(client)['summary']
+    assert (listed['open'], listed['analysed'], listed['closed']) == (len(calls) - 2, 2, 1)
+    life = client.post('/api/non-qualified-calls/lifecycle', json={'filters': {}}).json()
+    assert (life['open'], life['analysed'], life['in_queues_now']) == (len(calls) - 2, 2, len(calls) - 2)
+    # A call taken up again goes back to its queue, and to the backlog.
+    patch(client, calls['0xB2'], {'fields': {'implementation_status': '', 'analysis_status': 'Ongoing'}})
+    progress = client.post('/api/non-qualified-calls/progress', json={'filters': {}, 'granularity': 'week'}).json()
+    assert progress['summary']['open'] == progress['periods'][-1]['queued_backlog'] == len(calls) - 1
+    assert sum(period['requeued'] for period in progress['periods']) == 1
 
 
 def test_the_default_rules_go_from_the_end_of_the_pipeline_and_invalid_analyses_are_invalidated(client, tmp_path):

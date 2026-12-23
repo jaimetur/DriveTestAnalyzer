@@ -215,8 +215,11 @@
 .nq-breakdowns:not(.nq-root-breakdowns) .nq-breakdown h3 { font-size: .92rem; }
 .non-qualified-calls .nq-breakdowns:not(.nq-root-breakdowns) .nq-bar { grid-template-columns: minmax(0, 42%) minmax(0, 1fr) auto; gap: .4rem; padding: .25rem .3rem; font-size: .76rem; }
 /* Six indicators above the six breakdowns of each row. */
-.nq-summary-panel .nq-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
-@media (max-width: 1400px) { .nq-breakdowns, .nq-summary-panel .nq-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.nq-summary-panel .nq-kpis { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1400px) {
+  .nq-breakdowns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .nq-summary-panel .nq-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 @media (max-width: 760px) { .nq-breakdowns, .nq-summary-panel .nq-kpis { grid-template-columns: minmax(0, 1fr); } }
 .nq-breakdown { padding: 12px 14px; border: 1px solid var(--nq-border); border-radius: 12px; background: var(--nq-softer); }
 .nq-breakdown h3 { margin: 0 0 .5rem; color: var(--nq-dark); font-size: .95rem; }
@@ -1068,11 +1071,10 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
 .nq-pipeline-steps { display: flex; flex-wrap: wrap; align-items: stretch; gap: .5rem; }
 .nq-pipeline-arrow { align-self: center; color: var(--nq-muted); font-size: 1.1rem; font-weight: 850; }
 .nq-pipeline-arrow.is-closing { color: #2e8b57; }
-/* Open: the phase statuses of the attended calls in one frame, its total on its border, so that its cards and the
-   others line up. */
+/* Open and Analysed: the statuses of each group in a frame, its total on its border. */
 .nq-pipeline-steps { padding-top: .8rem; }
+.nq-pipeline-group.is-analysed { --nq-color: #2e8b57; --nq-softer: #f7fbf8; }
 .nq-pipeline-group { position: relative; display: flex; flex: 3 1 28rem; padding: 1rem .6rem .6rem; border: 1px dashed var(--nq-color); border-radius: 14px; background: var(--nq-softer); }
-.nq-pipeline-steps > .nq-pipeline-step { margin: calc(1rem + 1px) 0 calc(.6rem + 1px); }
 .nq-pipeline-group-head { position: absolute; top: -.8rem; left: .9rem; display: inline-flex; align-items: baseline; gap: .45rem; max-width: calc(100% - 1.8rem); padding: .1rem .65rem; border: 1px dashed var(--nq-color); border-radius: 999px; background: #fff; white-space: nowrap; }
 .nq-pipeline-group-head strong { color: var(--nq-dark); font-size: 1rem; line-height: 1.1; }
 .nq-pipeline-group-head .nq-kpi-note { overflow: hidden; text-overflow: ellipsis; }
@@ -1083,6 +1085,13 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
 /* The rules of every card start on one line: the status, its calls and their age are as tall in every card. */
 .non-qualified-calls .nq-pipeline-step { align-content: start; }
 .nq-pipeline-head { display: grid; align-content: start; gap: .1rem; min-height: 5.6rem; }
+/* On wide screens the seven statuses stand in one line, each group as wide as its statuses. */
+@media (min-width: 1200px) {
+  .nq-pipeline-steps, .nq-pipeline-group-steps { flex-wrap: nowrap; }
+  .nq-pipeline-group { flex-basis: 0; min-width: 0; }
+  .nq-pipeline-group-steps { gap: .35rem; min-width: 0; }
+  .non-qualified-calls .nq-pipeline-group .nq-pipeline-step { flex-basis: 0; min-width: 0; padding-inline: .55rem; overflow-wrap: anywhere; }
+}
 .non-qualified-calls .nq-pipeline-step.is-active { box-shadow: 0 0 0 2px var(--nq-step); }
 .non-qualified-calls .nq-pipeline-step.is-closed { background: #f7fbf8; }
 .nq-pipeline-name { color: var(--nq-muted); font-size: .72rem; font-weight: 850; letter-spacing: .03em; text-transform: uppercase; }
@@ -1972,7 +1981,7 @@ button.nq-step-pill.is-active { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--nq-s
 .nq-step-area.is-cities > span { background: #a61e4d; }
 .nq-step-area.is-connecting-roads > span { background: #364fc7; }
 .nq-queue-waiting small.is-progress { color: #b35c00; }
-.nq-queue-waiting small.is-closed { color: #2b8a3e; }
+.nq-queue-waiting small.is-analysed { color: #2b8a3e; }
 .nq-queue-waiting small.is-tracked { color: #5f6b7a; }
 .nq-priority-steps-summary td.nq-step-condition { min-width: 9rem; }
 :is(.nq-step-mode, .nq-step-type, .nq-step-queue) > span { display: inline-block; padding: .1rem .5rem; color: #fff; font-size: .72rem;
@@ -2006,7 +2015,7 @@ span.nq-condition-value { display: inline-block; padding: .05rem .45rem; border-
 .nq-step-flow > span { flex: 1 1 0; min-width: 2px; }
 :is(.nq-step-flow, .nq-step-legend-item) .is-waiting { background: var(--nq-color); }
 :is(.nq-step-flow, .nq-step-legend-item) .is-progress { background: #e08a1e; }
-:is(.nq-step-flow, .nq-step-legend-item) .is-closed { background: #2e8b57; }
+:is(.nq-step-flow, .nq-step-legend-item) .is-analysed { background: #2e8b57; }
 .nq-step-points { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #74c0fc, #1864ab); }
 /* The calls of each call type of a hotspot over its own calls (Voice blue, as in the rest of the tool, WhatsApp aqua green
    and Data a darker green), their numbers beside. */

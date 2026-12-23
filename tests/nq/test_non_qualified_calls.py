@@ -202,7 +202,7 @@ def test_nq_calls_are_indexed_tracked_and_commented(client, tmp_path):
 
     result = query(client)
     assert result['total'] == 4 and result['summary'] == {
-        'total': 4, 'closed': 0, 'attended': 0, 'commented': 0, 'with_team': 0, 'assigned': 0, 'open': 4,
+        'total': 4, 'closed': 0, 'analysed': 0, 'attended': 0, 'commented': 0, 'with_team': 0, 'assigned': 0, 'open': 4,
     }
     by_service = next(item for item in result['breakdowns'] if item['field'] == 'service')['items']
     assert {item['value']: item['count'] for item in by_service} == {'voice': 2, 'data': 2}

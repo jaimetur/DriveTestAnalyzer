@@ -1523,8 +1523,8 @@ def test_the_data_queue_lists_its_hotspots_and_the_other_calls_apart(strategized
         assert sum(owner['count'] for owner in owners if owner['kind'] == 'analyst') == item['assigned']
         assert sum(owner['count'] for owner in owners) <= item['waiting'] and all(owner['name'] for owner in owners)
         assert [owner['kind'] for owner in owners] == sorted((owner['kind'] for owner in owners), key=lambda kind: kind != 'analyst')
-        # The calls of the queue in the hotspot that no longer wait: in progress or closed.
-        assert item['waiting'] + item['in_progress'] + item['closed'] == item['calls']
+        # The calls of the queue in the hotspot that no longer wait: under analysis or analysed.
+        assert item['waiting'] + item['in_progress'] + item['analysed'] == item['calls']
     assert not {row['call_key'] for row in data['singles']} & {key for item in data['hotspots'] for key in item['call_keys']}
     # PowerPoint and Word list its hotspots, then its individual failures, after the steps.
     from src.modules.nq import non_qualified_calls_export

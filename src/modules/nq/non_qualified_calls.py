@@ -520,6 +520,9 @@ STATUS_STATE_SQL = {
     'queued_now': "(queue <> '' AND status IN ({in_queue}))",
     # Attended in a queue: the prioritized calls somebody attended, in any status after the waiting ones.
     'queued_attended': "(queue <> '' AND status NOT IN ({waiting}))",
+    # Open: not analysed yet (waiting or under analysis); Analysed: past the analysis, the closed calls among them.
+    'open': 'status NOT IN ({analysed})', 'analysed': 'status IN ({analysed})',
+    'queued_analysed': "(queue <> '' AND status IN ({analysed}))",
 }
 STATE_SQL = {
     'in_queue': "queue <> ''",
@@ -4284,16 +4287,19 @@ def team_members(options: dict[str, list[dict[str, Any]]]) -> dict[str, set[str]
 def queue_statuses(options: dict[str, list[dict[str, Any]]], rules: list[dict[str, Any]]) -> dict[str, list[str]]:
     """The statuses the queues read (tickets #172, #173): ``in_queue``, those whose prioritized calls are in their queue;
     ``waiting``, those of the calls nobody attended yet (the first status and those the Status Rules give only by the
-    team, analyst or reviewer of the call, such as Assigned); ``first``, the first status, a list of one."""
+    team, analyst or reviewer of the call, such as Assigned); ``first``, the first status, a list of one; ``analysed``, the
+    statuses past the analysis (Analysis Finished, Under Implementation, Under Planning and Closed by default). A call is
+    open until it reaches one of them: from there it no longer depends on the analysts, and it may stay for months (ticket #306)."""
     statuses = options['statuses']
     assigning = {str(rule['status']).casefold() for rule in rules
                  if rule.get('conditions') and all(condition.get('field') in {'@team', '@analyst', '@reviewer'}
                                                     for condition in rule['conditions'])}
     first = statuses[0]['name'] if statuses else ''
-    return {'in_queue': [item['name'] for item in statuses if item.get('in_queue') and not item['closed']],
-            'waiting': [item['name'] for index, item in enumerate(statuses)
-                        if not item['closed'] and (index == 0 or item['name'].casefold() in assigning)],
-            'first': [first] if first else []}
+    in_queue = [item['name'] for item in statuses if item.get('in_queue') and not item['closed']]
+    waiting = [item['name'] for index, item in enumerate(statuses)
+               if not item['closed'] and (index == 0 or item['name'].casefold() in assigning)]
+    return {'in_queue': in_queue, 'waiting': waiting, 'first': [first] if first else [],
+            'analysed': [item['name'] for item in statuses if item['name'] not in {*in_queue, *waiting}]}
 
 
 # The status of the calls whose analysis is finished and whose implementation is not decided yet (tickets #172, #173).
@@ -6927,14 +6933,10 @@ def _resolve_key_filters(task_repository: Any, filters: dict[str, Any]) -> dict[
         # NQ Calls in Scope Only: the calls out of scope (their region, operator or NR Mode · operator pair) count nowhere.
         filters = {**filters, '_scope_sql': nq_prioritization.scope_sql(task_repository)}
     states = _strings(filters.get('state'))
-    if 'open' in states:
-        # Open: the attended calls not closed, in neither the first status nor a closed one.
-        statuses = list_options(task_repository)['statuses']
-        filters = {**filters, '_first_status': statuses[0]['name'] if statuses else ''}
-    if set(states) & set(STATUS_STATE_SQL):
+    if set(states) & set(STATUS_STATE_SQL) or filters.get('open_only'):
         lists = queue_statuses(list_options(task_repository), status_rules(task_repository))
         filters = {**filters, '_waiting_statuses': lists['waiting'], '_first_statuses': lists['first'],
-                   '_in_queue_statuses': lists['in_queue']}
+                   '_in_queue_statuses': lists['in_queue'], '_analysed_statuses': lists['analysed']}
     return _stalled_filter(task_repository, filters) if 'stalled' in states else filters
 
 
@@ -6943,14 +6945,14 @@ def _stalled_filter(task_repository: Any, filters: dict[str, Any]) -> dict[str, 
     Lifecycle & Phases count them."""
     options = list_options(task_repository)
     statuses = options['statuses']
-    closed = {item['name'].casefold() for item in statuses if item['closed']}
+    analysed = {name.casefold() for name in queue_statuses(options, status_rules(task_repository))['analysed']}
     first = statuses[0]['name'] if statuses else ''
     base, base_params = _base_sql(untracked_status(task_repository, options), task_repository, _scope(filters))
     now = datetime.now()
     with task_repository.connection() as connection:
         keys = [str(row['call_key']) for row in connection.execute(
             f'WITH calls AS ({base}) SELECT call_key, status, updated_at, start_time FROM calls', base_params)
-            if stalled_days(str(row['status'] or ''), row['updated_at'], row['start_time'], closed, first, now) is not None]
+            if stalled_days(str(row['status'] or ''), row['updated_at'], row['start_time'], analysed, first, now) is not None]
     return {**filters, '_stalled_keys': keys}
 
 
@@ -7087,7 +7089,8 @@ def _filter_sql(filters: dict[str, Any], username: str, closed_statuses: list[st
             continue
         values = ['' if value == UNASSIGNED else value for value in values]
         column = DERIVED_FILTERS.get(field, field)
-        if any(is_pattern(value) for value in values):
+        # (A value of the follow-up that starts with Not, such as Not Attended, is that value, not all but Attended.)
+        if any(is_pattern(value) and not (field in TRACKING_FILTERS and value.casefold().startswith('not ')) for value in values):
             # Patterns (VF*, -Lebara) are resolved whatever the case (see value_patterns).
             clause, clause_params = sql_condition(f"lower(COALESCE({column}, ''))", values)
             clauses.append(_keep_or_leave_out(clause, field in left_out))
@@ -7162,14 +7165,11 @@ def _filter_sql(filters: dict[str, Any], username: str, closed_statuses: list[st
         if state == 'closed':
             parts.append(f"status IN ({', '.join('?' for _ in closed_statuses) or "''"})")
             params.extend(closed_statuses)
-        elif state == 'open':
-            parts.append(f"(status NOT IN ({', '.join('?' for _ in closed_statuses) or "''"}) AND status <> ?)")
-            params.extend([*closed_statuses, str(filters.get('_first_status') or '')])
         elif state == 'stalled':
             parts.append('call_key IN (SELECT value FROM json_each(?))')
             params.append(json.dumps(list(filters.get('_stalled_keys') or [])))
         elif state in STATUS_STATE_SQL:
-            lists = {name: [str(value) for value in filters.get(f'_{name}_statuses') or []] for name in ('waiting', 'first', 'in_queue')}
+            lists = {name: [str(value) for value in filters.get(f'_{name}_statuses') or []] for name in ('waiting', 'first', 'in_queue', 'analysed')}
             # Each list in place of its name, its values in the order of the placeholders.
             for name in re.findall(r'\{(\w+)\}', STATUS_STATE_SQL[state]):
                 params.extend(lists[name])
@@ -7179,9 +7179,11 @@ def _filter_sql(filters: dict[str, Any], username: str, closed_statuses: list[st
             parts.append(STATE_SQL[state])
     if parts:
         clauses.append('(' + ' OR '.join(parts) + ')')
-    if filters.get('open_only') and closed_statuses:
-        clauses.append(f"status NOT IN ({', '.join('?' for _ in closed_statuses)})")
-        params.extend(closed_statuses)
+    # Open calls only: those not analysed yet (see queue_statuses).
+    analysed_statuses = [str(value) for value in filters.get('_analysed_statuses') or []]
+    if filters.get('open_only') and analysed_statuses:
+        clauses.append(f"status NOT IN ({', '.join('?' for _ in analysed_statuses)})")
+        params.extend(analysed_statuses)
     if filters.get('mine'):
         clauses.append('analyst = ? COLLATE NOCASE')
         params.append(username)
@@ -7471,20 +7473,22 @@ def query_calls(task_repository: Any, request: dict[str, Any], username: str) ->
             breakdowns.append({'field': f"field:{definition['key']}", 'label': f"By {definition['label']}", 'items': items,
                                'colors': {option['name']: option['color'] for option in definition['options'] if option['color']}})
         closed_marks = ', '.join('?' for _ in closed) or "''"
-        waiting = queue_statuses(options, status_rules(task_repository))['waiting']
+        lists = queue_statuses(options, status_rules(task_repository))
+        waiting, analysed = lists['waiting'], lists['analysed']
         summary = connection.execute(
             f"SELECT COUNT(*) AS total, "
             f"SUM(CASE WHEN status IN ({closed_marks}) THEN 1 ELSE 0 END) AS closed, "
+            f"SUM(CASE WHEN status IN ({', '.join('?' for _ in analysed) or "''"}) THEN 1 ELSE 0 END) AS analysed, "
             f"SUM(CASE WHEN comment_count > 0 THEN 1 ELSE 0 END) AS commented, "
             # Attended: in none of the statuses of the calls nobody attended yet (tickets #172, #173), as Lifecycle & Phases.
             f"SUM(CASE WHEN status NOT IN ({', '.join('?' for _ in waiting) or "''"}) THEN 1 ELSE 0 END) AS attended, "
             f"SUM(CASE WHEN team <> '' THEN 1 ELSE 0 END) AS with_team, "
             f"SUM(CASE WHEN analyst <> '' THEN 1 ELSE 0 END) AS assigned "
             f"FROM ({counted})",
-            [*closed, *waiting, *counted_params],
+            [*closed, *analysed, *waiting, *counted_params],
         ).fetchone()
-    summary_payload = {key: int(summary[key] or 0) for key in ('total', 'closed', 'attended', 'commented', 'with_team', 'assigned')}
-    summary_payload['open'] = summary_payload['total'] - summary_payload['closed']
+    summary_payload = {key: int(summary[key] or 0) for key in ('total', 'closed', 'analysed', 'attended', 'commented', 'with_team', 'assigned')}
+    summary_payload['open'] = summary_payload['total'] - summary_payload['analysed']
     # How many of the fields of the analysts each call of the page has filled (Analyst Fields column).
     fill_states = analyst_fill_states(task_repository, [call['call_key'] for call in calls])
     for call in calls:
@@ -7661,10 +7665,10 @@ PROGRESS_GRANULARITIES = ('week', 'month', 'quarter', 'year')
 AGE_BUCKETS = ((7, 'Under 7 days'), (30, '7–30 days'), (90, '30–90 days'), (None, 'Over 90 days'))
 
 
-def stalled_days(status: str, updated_at: Any, start_time: Any, closed: set[str], first: str, now: datetime) -> int | None:
-    """The days an open call (attended and not closed: neither in the first status nor in a closed one) has gone
+def stalled_days(status: str, updated_at: Any, start_time: Any, analysed: set[str], first: str, now: datetime) -> int | None:
+    """The days an open call somebody has (assigned or under analysis: neither in the first status nor analysed) has gone
     without any change, from its last change or else its start, when they are STALLED_DAYS or more."""
-    if status.casefold() in closed or status == first:
+    if status.casefold() in analysed or status == first:
         return None
     last = _parse_time(updated_at) or _parse_time(start_time)
     if last is None or (now - last).days < STALLED_DAYS:
@@ -7735,8 +7739,8 @@ def progress_stats(task_repository: Any, filters: dict[str, Any], username: str,
     Every statistic counts the calls in a queue of the NQ Prioritization: the tracked calls (in no queue) wait for
     nobody, so they are counted apart (``tracked``) and only their backlog joins the timeline. Distributions by
     status, team, analyst, service and result; how many calls were detected, attended (first change or comment),
-    commented, moved to each status, closed and reopened per week, month, quarter or year; the queue and tracked
-    backlogs, the age of open calls, the workload of teams and analysts and the activity of every user.
+    commented, moved to each status, analysed, closed and reopened per week, month, quarter or year; the queue and tracked
+    backlogs (the calls not analysed yet at the end of each period), the age of open calls, the workload of teams and analysts and the activity of every user.
     """
     granularity = granularity if granularity in PROGRESS_GRANULARITIES else 'week'
     options = list_options(task_repository)
@@ -7747,9 +7751,7 @@ def progress_stats(task_repository: Any, filters: dict[str, Any], username: str,
     lists = queue_statuses(options, status_rules(task_repository))
     # Analysed: the calls past their analysis, out of the queues (Analysis Finished, Under Implementation, Under Planning,
     # Closed by default); the long texts the analysts write in the tabs of a call count with its comments.
-    waiting_or_queued = {name.casefold() for name in (*lists['waiting'], *lists['in_queue'])}
-    lists = {**lists, 'analysed': [item['name'] for item in options['statuses'] if item['name'].casefold() not in waiting_or_queued],
-             'text_fields': [f"field:{field['key']}" for field in list_fields(task_repository) if field['type'] == 'long_text']}
+    lists = {**lists, 'text_fields': [f"field:{field['key']}" for field in list_fields(task_repository) if field['type'] == 'long_text']}
     # Of each change only what is counted is read: the values of a change of status, and of a long text whether something
     # was written (its start: the whole texts of every change of every call were most of what the panel waited for).
     texts = lists['text_fields']
@@ -7790,8 +7792,8 @@ def progress_stats(task_repository: Any, filters: dict[str, Any], username: str,
     periods, queue_level, tracked_level = [], 0, 0
     for label in sorted({*queued_periods, *tracked_backlog}):
         item = queued_periods.get(label) or {'period': label, 'detected': 0, 'attended': 0, 'comments': 0, 'changes': 0,
-                                             'closed': 0, 'reopened': 0, 'statuses': {}, 'backlog': queue_level,
-                                             'avg_days_to_close': None}
+                                             'analysed': 0, 'requeued': 0, 'closed': 0, 'reopened': 0, 'statuses': {},
+                                             'backlog': queue_level, 'avg_days_to_analyse': None, 'avg_days_to_close': None}
         queue_level = item.pop('backlog')
         tracked_level = tracked_backlog.get(label, tracked_level)
         periods.append({**item, 'queued_backlog': queue_level, 'tracked_backlog': tracked_level,
@@ -7801,10 +7803,10 @@ def progress_stats(task_repository: Any, filters: dict[str, Any], username: str,
         'granularity': granularity,
         'summary': {
             **summary, 'total': len(calls), 'queued': summary['total'], 'queued_attended': summary['attended'],
-            'queued_closed': summary['closed'], 'not_attended_out_of_queue': extra['not_attended'],
+            'queued_analysed': summary['analysed'], 'queued_closed': summary['closed'], 'not_attended_out_of_queue': extra['not_attended'],
         },
         # The tracked calls, left out of every other statistic.
-        'tracked': {key: extra[key] for key in ('total', 'attended', 'not_attended', 'open', 'closed', 'comments', 'changes')},
+        'tracked': {key: extra[key] for key in ('total', 'attended', 'not_attended', 'open', 'analysed', 'closed', 'comments', 'changes')},
         'distributions_tracked': extra['total'],
         'distributions': queued['distributions'],
         'aging': queued['aging'],
@@ -7844,6 +7846,10 @@ def _progress_of(calls: list[Any], history: list[Any], comments: list[Any], opti
 
     first_followup: dict[str, datetime] = {}
     closed_at: dict[str, datetime] = {}
+    # When each analysed call was analysed, and what its changes add to the calls not analysed (−1 as it is analysed, +1
+    # as it goes back to its queue).
+    analysed_at: dict[str, datetime] = {}
+    moved: dict[str, int] = {}
     timeline: dict[str, dict[str, Any]] = {}
 
     # (The period of each day and its counts once: asked for by every change, comment and call.)
@@ -7858,7 +7864,8 @@ def _progress_of(calls: list[Any], history: list[Any], comments: list[Any], opti
             label = period_label(moment, granularity)
             found = of_day[day] = timeline.setdefault(label, {
                 'period': label, 'detected': 0, 'attended': 0, 'comments': 0, 'changes': 0,
-                'closed': 0, 'reopened': 0, 'statuses': {}, 'close_days': [],
+                'analysed': 0, 'requeued': 0, 'closed': 0, 'reopened': 0, 'statuses': {}, 'close_days': [], 'analyse_days': [],
+                'unrecorded': 0,
             })
         return found
 
@@ -7896,6 +7903,13 @@ def _progress_of(calls: list[Any], history: list[Any], comments: list[Any], opti
         # Analysed: the call moved past its analysis by the change of the user.
         if new_value.casefold() in analysed_names and old_value.casefold() not in analysed_names:
             user['analysed'] += 1
+            target['analysed'] += 1
+            analysed_at[key] = moment
+            moved[key] = moved.get(key, 0) - 1
+        elif old_value.casefold() in analysed_names and new_value.casefold() not in analysed_names:
+            target['requeued'] += 1
+            analysed_at.pop(key, None)
+            moved[key] = moved.get(key, 0) + 1
         if new_value.casefold() in closed_names and old_value.casefold() not in closed_names:
             target['closed'] += 1
             user['closed'] += 1
@@ -7914,7 +7928,7 @@ def _progress_of(calls: list[Any], history: list[Any], comments: list[Any], opti
     ages: dict[str, int] = {label: 0 for _limit, label in AGE_BUCKETS}
     ages['Unknown date'] = 0
     starts: dict[str, datetime | None] = {}
-    open_total = 0
+    open_total = closed_total = 0
     for key, start_time, status, team, analyst, service, result, _queue in calls:
         moment = starts[str(key)] = _parse_time(start_time)
         target = bucket(moment)
@@ -7926,16 +7940,21 @@ def _progress_of(calls: list[Any], history: list[Any], comments: list[Any], opti
         # (As each count of before read it: the status as it is for the open, closed and analysed calls.)
         state = str(status).casefold()
         of_status[str(status or '').casefold()] = of_status.get(str(status or '').casefold(), 0) + 1
-        closed = state in closed_names
+        closed, analysed = state in closed_names, state in analysed_names
+        if target is not None:
+            # (A status without its change in the history, such as one renamed: as it is since the call was detected.)
+            target['unrecorded'] += int(not analysed) - 1 - moved.get(str(key), 0)
         for field, value in (('team', team), ('analyst', analyst)):
             name = str(value or '') or 'Unassigned'
             entry = loads[field].get(name)
             if entry is None:
                 entry = loads[field][name] = {'name': name, 'open': 0, 'analysed': 0, 'closed': 0, 'total': 0}
             entry['total'] += 1
-            entry['analysed'] += state in analysed_names
-            entry['closed' if closed else 'open'] += 1
-        if closed:
+            entry['analysed'] += analysed
+            entry['closed'] += closed
+            entry['open'] += not analysed
+        closed_total += closed
+        if analysed:
             continue
         open_total += 1
         if moment is None:
@@ -7950,14 +7969,21 @@ def _progress_of(calls: list[Any], history: list[Any], comments: list[Any], opti
                   if starts.get(key) is not None and moment >= starts[key]}
     for key, days in close_days.items():
         bucket(closed_at[key])['close_days'].append(days)
+    # The days to analyse too, of the calls that are still analysed.
+    analyse_days = {key: (moment - starts[key]).total_seconds() / 86400 for key, moment in analysed_at.items()
+                    if starts.get(key) is not None and moment >= starts[key]}
+    for key, days in analyse_days.items():
+        bucket(analysed_at[key])['analyse_days'].append(days)
 
     periods = []
     backlog = 0
     for label in sorted(timeline):
         item = timeline[label]
-        backlog += item['detected'] - item['closed'] + item['reopened']
-        days = item.pop('close_days')
-        periods.append({**item, 'backlog': max(backlog, 0), 'avg_days_to_close': round(sum(days) / len(days), 1) if days else None})
+        # The calls not analysed yet at the end of the period.
+        backlog += item['detected'] - item['analysed'] + item['requeued'] + item.pop('unrecorded')
+        days, analysing = item.pop('close_days'), item.pop('analyse_days')
+        periods.append({**item, 'backlog': max(backlog, 0), 'avg_days_to_close': round(sum(days) / len(days), 1) if days else None,
+                        'avg_days_to_analyse': round(sum(analysing) / len(analysing), 1) if analysing else None})
 
     def workload(field: str) -> list[dict[str, Any]]:
         return sorted(loads[field].values(), key=lambda entry: (-entry['open'], -entry['total'], entry['name'].casefold()))
@@ -7977,7 +8003,7 @@ def _progress_of(calls: list[Any], history: list[Any], comments: list[Any], opti
         if starts.get(key) is not None and first_followup[key] >= starts[key]:
             response_days.append((first_followup[key] - starts[key]).total_seconds() / 86400)
     total = len(calls)
-    closed_total = total - open_total
+    analysed_total = total - open_total
     # Of the calls not attended, those in the first status are In Queues; the others (Assigned) have a team or an analyst.
     in_first = in_statuses(first)
     # Under analysis: attended and still in a status of the queues (the queues list them before the waiting calls).
@@ -7991,11 +8017,13 @@ def _progress_of(calls: list[Any], history: list[Any], comments: list[Any], opti
             'analysis_finished': in_statuses([ANALYSIS_FINISHED.casefold()]),
             # Those analysed whose measure is being evaluated or implemented (the card after Analysis Finished).
             'under_implementation': in_statuses([UNDER_IMPLEMENTATION.casefold()]),
-            'under_planning': in_statuses([UNDER_PLANNING.casefold()]), 'open': open_total, 'closed': closed_total,
+            'under_planning': in_statuses([UNDER_PLANNING.casefold()]), 'open': open_total, 'analysed': analysed_total,
+            'closed': closed_total, 'analysis_rate': round(analysed_total * 100 / total, 1) if total else 0.0,
             'closure_rate': round(closed_total * 100 / total, 1) if total else 0.0,
             'comments': sum(1 for row in comments if not row['deleted_at']),
             'changes': len(history), 'contributors': len(activity),
             'avg_days_to_first_follow_up': round(sum(response_days) / len(response_days), 1) if response_days else None,
+            'avg_days_to_analyse': round(sum(analyse_days.values()) / len(analyse_days), 1) if analyse_days else None,
             'avg_days_to_close': round(sum(close_days.values()) / len(close_days), 1) if close_days else None,
         },
         'distributions': [
@@ -10906,7 +10934,6 @@ def lifecycle_stats(task_repository: Any, filters: dict[str, Any], username: str
                                     'service, test_name, session_type, operator, campaign, city, root_category, root_cause, queue')
     options, definitions = context['options'], context['definitions']
     statuses = options['statuses']
-    closed = {item['name'].casefold() for item in statuses if item['closed']}
     now = datetime.now()
     counts: Counter = Counter()
     # The calls of each status in a queue of the NQ Prioritization: the pipeline and its shares count only them, the
@@ -10916,9 +10943,10 @@ def lifecycle_stats(task_repository: Any, filters: dict[str, Any], username: str
     modes: Counter = Counter()
     stalled = []
     keys = [str(row['call_key']) for row in rows]
-    # The first status is that of the calls not attended; the open calls are those between it and the closed ones.
+    # The first status is that of the calls not attended; the open calls are those not analysed yet.
     first = statuses[0]['name'] if statuses else ''
-    waiting_names = {name.casefold() for name in queue_statuses(options, status_rules(task_repository))['waiting']}
+    lists = queue_statuses(options, status_rules(task_repository))
+    waiting_names, analysed_names = ({name.casefold() for name in lists[kind]} for kind in ('waiting', 'analysed'))
     for row in rows:
         status = str(row['status'] or '')
         counts[status] += 1
@@ -10927,8 +10955,8 @@ def lifecycle_stats(task_repository: Any, filters: dict[str, Any], username: str
         started = _parse_time(row['start_time'])
         if started is not None:
             ages.setdefault(status, []).append((now - started).total_seconds() / 86400)
-        # Stalled: open calls (attended and not closed) without any change for a while.
-        days = stalled_days(status, row['updated_at'], row['start_time'], closed, first, now)
+        # Stalled: open calls somebody has (assigned or under analysis) without any change for a while.
+        days = stalled_days(status, row['updated_at'], row['start_time'], analysed_names, first, now)
         if days is not None:
             stalled.append({'call_key': str(row['call_key']), 'status': status, 'operator': str(row['operator'] or ''),
                             'campaign': str(row['campaign'] or ''), 'city': str(row['city'] or ''),
@@ -10994,9 +11022,9 @@ def lifecycle_stats(task_repository: Any, filters: dict[str, Any], username: str
     time_in_status.sort(key=lambda item: order.index(item['status']) if item['status'] in order else len(order))
     stalled.sort(key=lambda item: (-item['days'], item['call_key']))
     identified = sum(1 for row in in_queue if row['root_category'] or row['root_cause'])
-    # Open: the calls somebody has (assigned or attended) not closed yet, every status between the first one (nobody has
-    # them) and the closed ones.
-    open_statuses = [item['status'] for item in pipeline if not item['closed'] and item['status'] != first]
+    # Open: the calls not analysed yet, which depend on the analysts; Analysed: the others, the closed ones among them.
+    open_statuses = [item['status'] for item in pipeline if item['status'].casefold() not in analysed_names]
+    analysed_statuses = [item['status'] for item in pipeline if item['status'].casefold() in analysed_names]
     waiting = next((item for item in pipeline if item['status'] == first and not item['closed']), None)
     return {
         'total': len(rows), 'queued': sum(queued.values()), 'pipeline': pipeline,
@@ -11009,6 +11037,8 @@ def lifecycle_stats(task_repository: Any, filters: dict[str, Any], username: str
         'analysis_now': sum(item['count'] for item in pipeline if item['in_queue'] and item['status'].casefold() not in waiting_names), 'modes': {'auto': modes.get('auto', 0), 'manual': modes.get('manual', 0)},
         'open': sum(item['count'] for item in pipeline if item['status'] in open_statuses), 'open_statuses': open_statuses,
         'open_tracked': sum(item['tracked'] for item in pipeline if item['status'] in open_statuses),
+        'analysed': sum(item['count'] for item in pipeline if item['status'] in analysed_statuses), 'analysed_statuses': analysed_statuses,
+        'analysed_tracked': sum(item['tracked'] for item in pipeline if item['status'] in analysed_statuses),
         # In Queues: the calls in a queue in the first status, waiting for somebody (nobody has them yet).
         'not_attended': {'status': waiting['status'], 'count': waiting['count'], 'tracked': waiting['tracked'],
                          'color': waiting['color']} if waiting else None,
@@ -12880,7 +12910,7 @@ def install_non_qualified_calls_routes(core: Any) -> None:
         # A Bundle Report Template composes the deck of the module itself.
         compose = settings.get('compose', True) is not False
         summary = executive['summary']
-        details = [*lines[:-1], f"{summary['total']:,} Non-Qualified Calls · {summary['open']:,} open · {summary['closed']:,} closed · "
+        details = [*lines[:-1], f"{summary['total']:,} Non-Qualified Calls · {summary['open']:,} open · {summary['analysed']:,} analysed · {summary['closed']:,} closed · "
                    f"{progress['summary']['attended']:,} attended"]
         artifacts = []
         for export_format in config.get('formats') or ['powerpoint']:

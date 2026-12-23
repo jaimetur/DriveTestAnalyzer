@@ -121,11 +121,11 @@ The **Filters** panel restricts the summary, the panels, the table and the expor
 | **General Filters** | **NR Mode** (NSA or SA, first: with Campaign it says which CDRs the calls come from), **Campaign**, **Call Date** (the day of the call, whatever its time; the latest first), **Operator**, **Operator_Vendor**, **Vendor_Operator**, **Vendor**, **Region**, **Cluster**, **City**, **Service**, **Technology**, **Test Name**, **Result**, **CDR Version** (see [Daily and Final CDRs](#daily-and-final-cdrs)) and [**NQ Calls in new routes**](#nq-calls-in-new-routes). |
 | **CDR Fields Filters** (blue) | The values as the CDR gives them: list fields derived from the call (such as **Session Type**), **Last Cell ID** and, with NetCheck CDRs, **G_Level_1** to **G_Level_4** (location levels, such as Drive or Walk and City or Connecting Roads). |
 | **RCA Classification Filters** (amber) | What each RCA found: **DT Analyzer RCA** (Root Domain, Root Category, Root Cause and Rule), the NetCheck RCA (**Failure Classification**, **Failure Category**, **Failure Subcategory**) and **RadioLogs RCA** (its categories and subcategories). |
-| **Automatic Fields Filters** (violet) | What DT Analyzer fills: **Global Status** (the team's *Analysis Finished*, set by the [Status Rules](#status-rules)), **Status Set** (**Automatic** or **By hand**), **Follow-up** (Attended, Not attended, Open, Stalled, Closed, With team, Assigned, Commented, With a root cause, RCA identified, RCA not identified; also set by the indicator cards) and the [NQ Prioritization](#nq-prioritization) values (**Prioritization**, **Prioritization Rule**, **Prioritization Queue**, **Scoring Impact**, **Repeated Issue**, **Hotspot ID**, **Time-Window ID**, **Cluster ID**…). |
+| **Automatic Fields Filters** (violet) | What DT Analyzer fills: **Global Status** (the team's *Analysis Finished*, set by the [Status Rules](#status-rules)), **Status Set** (**Automatic** or **By hand**), **Follow-up** (Attended, Not attended, Open, Stalled, Analysed, Closed, With team, Assigned, Commented, With a root cause, RCA identified, RCA not identified; also set by the indicator cards) and the [NQ Prioritization](#nq-prioritization) values (**Prioritization**, **Prioritization Rule**, **Prioritization Queue**, **Scoring Impact**, **Repeated Issue**, **Hotspot ID**, **Time-Window ID**, **Cluster ID**…). |
 | **Analysis Team Fields Filters** (green) | What the analysts fill: **Root Domain**, **Root Category** (*Final Failure Category*), **Root Cause** (*Final Failure Subcategory*), **Priority**, **Team** (*Responsible Stream*), **Analyst** and **Reviewer** (tagged **No account** without an account), every list and Yes / No field of the analysts (Failed Party, Host Network when Failure, Band when Failure, Analysis Status, Implementation Status, Planned FY…) and **Serving Cell when Failure**. |
 | **Additional Columns Filters** | The optional columns of the table (see [Columns](#columns)). |
 | **Search** | Text in the call fields (Operator, Vendor, Campaign, Region, City, Technology, test, result, failure fields, cell, `JOIN_ID` and the CDR columns of the table), the fields of the analysts and the comments. |
-| **Flags** | **Open calls only**, **Assigned to me** and **Without comments**. |
+| **Flags** | **Open calls only** (not [analysed](#open-and-analysed) yet), **Assigned to me** and **Without comments**. |
 
 - **Identities:** **Operator_Vendor** is `<Operator>_<Vendor>`, **Vendor_Operator** the same as `<Vendor>_<Operator>` (both in sync), **Vendor** the vendor alone. **City** offers the workspace **Main Cities** first.
 - **Special values:** **Unassigned** (no team or analyst), **Not classified** (no root domain or category), **No cause** (no root cause), **Empty** (no value).
@@ -170,7 +170,7 @@ A bar above the Filters, sticky at the top of the window, jumps to the top of th
 
 ## Summary
 
-The **Summary** panel is the executive view of the filtered calls: how many are Non-Qualified, open and closed, attended (followed up with a change other than assigning them, or commented), with a responsible team or with comments.
+The **Summary** panel is the executive view of the filtered calls: how many are Non-Qualified, [open and analysed](#open-and-analysed) (which add up to the total), closed, attended (followed up with a change other than assigning them, or commented), with a responsible team or with comments.
 
 - **Breakdowns:** by Service, Result, Status, Team, Root Domain, Root Category, Root Cause, Failure Classification, Campaign, Operator, Vendor, Region, Cluster and City, six per row, in the colours of the one-slide Executive Summary of PowerPoint and Word (statuses, teams and root domains in their colour, root categories and causes in that of their domain, the rest in a fixed palette).
 - **Campaigns** read as everywhere in the tool (*UK_Q2_SA_2026* reads *26-Q2-SA*; see [Campaign ordering](technical-considerations.md#campaign-ordering)) and still filter by the full campaign.
@@ -194,7 +194,7 @@ The **NQ Prioritization & Queues** panel, below the NQ Hotspots, Clustered & Tim
 **Strategy** subpanel: a tab per list, with its filtered calls in a badge: **List 1 · Weekly CDRs** (blue; **Weekly & Final CDRs** when the strategy has no list 2), **List 2 · Final CDRs** (purple) and **Outside the lists** (grey: **Out of scope** and **No step**). It opens on the list with most calls and keeps the tab chosen. Each step shows, in their colours:
 
 - its Priority, Step (number in a pill of its own colour, the same in the queues; a click shows its calls), NR Mode (SA purple, NSA green), Call Type (colour of its queue), Area (Cities raspberry, Connecting Roads indigo, Any grey), Condition (in full on hover), Operators and Queue (Voice blue, Data teal, Tracked grey);
-- the filtered calls it took, their **Follow-up** in a stacked bar — **Waiting** (open, not attended yet, with their number), **In progress** (attended, open; amber), **Closed** (green), every number on hover — and their scoring points in a blue bar scaled to the step that loses most in the tab (PowerPoint and Word give the open and waiting calls and the points as numbers);
+- the filtered calls it took, their **Follow-up** in a stacked bar — **Waiting** (not attended yet, with their number), **Under analysis** (amber), **Analysed** (closed or not; green), every number on hover — and their scoring points in a blue bar scaled to the step that loses most in the tab (PowerPoint and Word give the open and waiting calls and the points as numbers);
 - a note with the calls waiting for their prioritization and the campaigns not scored yet, with the reason (also on hover of the badge at the top right).
 
 **Next to analyse:** the **Voice queue** and the **Data queue** (the **Unique queue** alone for a strategy of one queue, such as Vodafone Proposal), one subpanel each in the colour of the queue, with its team and badges *48 waiting · 4 under analysis*.
@@ -204,7 +204,7 @@ The **NQ Prioritization & Queues** panel, below the NQ Hotspots, Clustered & Tim
 - **Tracked**, the last subpanel, folded: the open calls only a tracked step takes, in no team queue. An empty queue says so (*No call is waiting in the Voice queue.*).
 - **Queues by hotspots** (the Data queue by default) list **hotspots** instead of calls: each with at least the **Minimum hotspot size** of failures of the queue among the filtered calls (3 by default), up to Next to analyse (the badge then tells *20 of 29 hotspots* beside *143 calls in hotspots*), in the order of its first waiting call.
   - The calls of a hotspot are analysed together: its **Track only** calls go with it (they keep their Priority, count in its size and Waiting, are taken or assigned with it and leave the tracked list). A hotspot with prioritized calls in two such queues goes to the one with most of them.
-  - Each row: position, Hotspot ID with its sites and period, the Priority, Step, NR Mode, Call Type and Condition of its first call, operator, campaign, **Waiting · Owner** (*3 of 5* waiting, who has them, each analyst else team with their calls, *2 · User A.*, two at most, the others in *+2 more* on hover, *No owner yet*; its *Track only* calls, and its calls *in progress* and *closed*), Expected Gain of its waiting calls, the highest Scoring Impact, Actions and Select. A click on its ID filters the calls and the queues by the hotspot.
+  - Each row: position, Hotspot ID with its sites and period, the Priority, Step, NR Mode, Call Type and Condition of its first call, operator, campaign, **Waiting · Owner** (*3 of 5* waiting, who has them, each analyst else team with their calls, *2 · User A.*, two at most, the others in *+2 more* on hover, *No owner yet*; its *Track only* calls, and its calls *under analysis* and *analysed*), Expected Gain of its waiting calls, the highest Scoring Impact, Actions and Select. A click on its ID filters the calls and the queues by the hotspot.
   - **Individual failures**, folded below, lists the other waiting calls one by one.
 
 **Who takes each call**, above the queues: four views with their waiting calls per queue (*All · 342 (Voice 117 · Data 225)*), remembered on this browser: **All**, **Unassigned** (no team and no analyst), **My team** (calls without an analyst of your teams: their team, or that of their queue when they have none) and **Assigned to me**.
@@ -460,48 +460,60 @@ The **Root Cause Analysis** panel shows where the filtered calls fail by the roo
 
 The **Lifecycle & Phases** panel follows the filtered calls through their follow-up.
 
+### Open and Analysed
+
+Every panel, filter and document of the module counts the calls in the same two groups, which add up to the total:
+
+- **Open:** its analysis is not done yet: Not Attended, Assigned or Under Analysis. It depends on the analysts.
+- **Analysed:** its analysis is done: Analysis Finished, Under Implementation, Under Planning or Closed. It leaves its queue, the backlog, the ages and the stalled calls, although its implementation may take months.
+- **Closed** calls are part of the analysed ones.
+
+With statuses of your own, a call is open in the first status, in those marked **In Queue** and in those the Status Rules give for its team, analyst or reviewer.
+
+### Panel
+
 **Indicators**, in the order a call goes through:
 
 - **Calls:** how many are in a queue of the NQ Prioritization and how many are tracked, in no queue.
 - **Automatic Status** (following the Status Rules) and **Status by Hand**.
 - **In Queues:** the calls the queues list, in the statuses marked In Queue (by default the first status, Assigned and Under Analysis; the note gives each, *Not Attended 320 + Assigned 25 + Under Analysis 4*). The same number as the **In Queues** badge of every panel.
 - **Not Attended** (named after the first status): the prioritized calls nobody has yet.
-- **Open:** assigned or attended and not closed (Assigned plus the phase statuses).
 - **Assigned:** given a team or an analyst, not attended yet.
 - **Attended:** the other prioritized calls, followed up, in any later status; of them:
 - **Under Analysis:** attended and still in their queue; Not Attended, Assigned and Under Analysis add up to In Queues.
+- **Analysed:** the calls whose analysis is done, closed or not; of them:
 - **Analysis Finished:** the analysis is done and its implementation not decided yet (out of the queues).
 - **Under Implementation:** analysed, the measure being evaluated or implemented.
 - **Under Planning:** analysed, the measure planned.
-- **Stalled:** open without any change for 14 days or more, counted from today; a call leaves it as soon as it changes.
+- **Stalled:** assigned or under analysis, without any change for 14 days or more, counted from today; a call leaves it as soon as it changes.
 - **Closed:** in a closed status.
 
-These cards and the pipeline count only the prioritized calls (their shares too) and add the tracked calls of each apart (*+12 tracked*), as they wait for nobody. A click on a card shows its calls (chips *Follow-up: In Queues*, *Not Attended*, *Assigned, not attended yet*, *Attended*, *Open*, *Closed*, *Stalled*).
+These cards and the pipeline count only the prioritized calls (their shares too) and add the tracked calls of each apart (*+12 tracked*), as they wait for nobody. A click on a card shows its calls (chips *Follow-up: In Queues*, *Not Attended*, *Assigned, not attended yet*, *Attended*, *Analysed*, *Closed*, *Stalled*).
 
-- **NQ Call Status Pipeline:** a bar with the share of each status and a card per status (calls, share, average age): not attended, then **Open** (a frame around Assigned, Under Analysis, Analysis Finished, Under Implementation and Under Planning, its total their sum), then closed. The statuses the queues list are tagged **In Queue**. Each card shows, on one line below its figures, the [Status Rules](#status-rules) that set it (**Rule N** with the field and its values in their colours, *Rule 6 · Analysis Status · Ongoing*; *When no rule applies* on the first status). A click on a card filters by its status (on Open, *Follow-up: Open*), on a rule by the calls that meet it.
+- **NQ Call Status Pipeline:** a bar with the share of each status and a card per status (calls, share, average age): in two frames, each with its total: **Open** (Not Attended, Assigned and Under Analysis) and **Analysed** (Analysis Finished, Under Implementation, Under Planning and Closed). The statuses the queues list are tagged **In Queue**. Each card shows, on one line below its figures, the [Status Rules](#status-rules) that set it (**Rule N** with the field and its values in their colours, *Rule 6 · Analysis Status · Ongoing*; *When no rule applies* on the first status). A click on a card filters by its status (on the title of a frame, by its group), on a rule by the calls that meet it.
 - **RCA Identification:** the calls with and without a root category or cause selected, each row drilling down.
 - **Phases:** a card per list field of the **Analysis**, **Implementation** and **Planning** sections (Analysis Status, Implementation Status, Planned Status…), side by side: a bar with the share of each value and a row per value that drills down. They count only the calls in a queue (shares of those with a value, as the card tells). A field with more than 12 values (such as the Implementation Proposals) takes a row of its own across the panel, its values in columns from the most frequent. Values take the colours of [Fields & Sections](#fields-and-sections), else a palette.
   - A call whose NQ Call Status a value gives (Under Analysis by Analysis Status **Ongoing**, Under Planning by Planned Status **Planned**) counts with that value while it has none, so the cards always agree with the statuses: an attended call Under Analysis without an Analysis Status counts as Ongoing. The value of the call is not changed.
 - **Time in Each Status:** the average days in each status before moving, from the status history (by hand or by the rules).
 - **Most Frequent Moves** between statuses.
-- **Stalled Open Calls:** the open calls without changes for the longest, with status, Operator, Campaign, City and days; click one to open it.
+- **Stalled Open Calls:** the calls assigned or under analysis without changes for the longest, with status, Operator, Campaign, City and days; click one to open it.
 
 > [!TIP]
 > **Show Empty Status**, above the phase cards, is unchecked by default. Check it to add the calls without a value (**Empty**) and give the shares of every call in a queue; **Export PPT** and **Export Word** follow it, and the reports of [Reporting](reporting.md) have an option of their own, unchecked by default.
 
 **Status Rules** opens the rules from the panel (for every user; admins and super-admins change them).
 
-**In PowerPoint and Word** (and Reporting), as the page, each slide saying what it shows: the indicators and the pipeline (with the Open frame and the rules of each status), the **Phases** in one row (a field with more than 12 values on a slide of its own), **Time in Each Status and Most Frequent Moves**, and the **Stalled Open Calls** that fit.
+**In PowerPoint and Word** (and Reporting), as the page, each slide saying what it shows: the indicators and the pipeline (with the Open and Analysed frames and the rules of each status), the **Phases** in one row (a field with more than 12 values on a slide of its own), **Time in Each Status and Most Frequent Moves**, and the **Stalled Open Calls** that fit.
 
 ## Progress View
 
 The **Progress View**, the last panel, shows how the follow-up advances for the filtered calls in a queue. The tracked calls (Track only) wait for nobody: every statistic leaves them out and counts them apart.
 
-- **Indicators:** **In Queues**, **Not Attended**, **Assigned**, **Under Analysis** (the three add up to In Queues), **Analysis Finished**, **Under Implementation**, **Under Planning** and **Attended**, as in [Lifecycle & Phases](#lifecycle-phases) (a call set back to Not Attended or Assigned is not attended again), with shares of the prioritized calls; then the average days from the call to its first follow-up (**First Follow-up**: its first change other than an assignment, or its first comment) and to its closure (**Time to Close**), the **Closure Rate**, the activity and, last, **Tracked** (the tracked calls left out, with how many are not attended and how many closed). A click on a card shows its calls (*Follow-up: In Queues*… and *Follow-up: Tracked (in no queue)*).
+- **Indicators:** **In Queues**, **Not Attended**, **Assigned**, **Under Analysis** (the three add up to In Queues), **Analysis Finished**, **Under Implementation**, **Under Planning** and **Attended**, as in [Lifecycle & Phases](#lifecycle-phases) (a call set back to Not Attended or Assigned is not attended again), with shares of the prioritized calls; then the average days from the call to its first follow-up (**First Follow-up**: its first change other than an assignment, or its first comment) and to the end of its analysis (**Time to Analyse**), the **Analysis Rate** (the share of the calls in a queue [analysed](#open-and-analysed), closed or not), the activity and, last, **Tracked** (the tracked calls left out, with how many are not attended and how many analysed). A click on a card shows its calls (*Follow-up: In Queues*… and *Follow-up: Tracked (in no queue)*).
 - **Donuts** **By Status**, **By Team**, **By Analyst** (first and last name), **By Service** and **By Result**: each legend gives the full name with count and share; hover a slice for its value, count and share.
-- **Timeline** per **week** (default), **month**, **quarter** or **year** of the calls detected, attended, commented, closed and reopened (hover a period for all its values), with a table adding the moves to each open status (those to a closed status are the **Closed** column), the backlog at the end of each period of the calls in a queue (**Queue backlog**) and, apart, of the tracked calls (**Tracked backlog**, dashed grey), and the average days to close. Status changes, closures and reopenings count those by hand and those of the Status Rules (an imported analysis dated by its analysis).
-- **Age** of the open calls, **workload** of each team and analyst (open, **analysed**, closed and total calls) and recent **activity** of each user by first and last name (informative only): their changes, comments, calls analysed and calls closed.
-  - **Analysed:** the calls past their analysis, out of the queues (Analysis Finished, Under Implementation, Under Planning or Closed by default); in the activity, the calls a change of the user moved there.
+- **Timeline** per **week** (default), **month**, **quarter** or **year** of the calls **Detected** and **Analysed** in bars, and the **Queue backlog** in a line: the calls not analysed yet at the end of each period, which goes down as they are analysed (hover a period for its values). The table adds the calls attended, commented, back to analysis, closed and reopened, the moves to each status, the backlog of the tracked calls (**Tracked backlog**) and the average days to analyse. Status changes count those by hand and those of the Status Rules (an imported analysis dated by its analysis).
+- **Age** of the open calls, **workload** of each team and analyst (**In Queue**, **Analysed**, of them closed, and total calls) and recent **activity** of each user by first and last name (informative only): their changes, comments, calls analysed and calls closed.
+  - **Calls analysed**, in the activity: the calls a change of the user moved past their analysis.
   - **Comments:** those of the Activity tab and the long texts the user writes in the other tabs of a call (Comments, Description, Findings…).
 - **Drill down:** a slice or legend entry, a period (in the chart or its table: the calls detected then), an age bar (the open calls of that age) or a team or analyst row filters the calls; again to remove it.
 
@@ -925,10 +937,10 @@ The 37 fields of the meeting workbook and those of the analyses of the previous 
 
 **Statuses & Teams** configures the statuses and teams of the workspace, each with a name, a colour and a position.
 
-- **Closed** statuses count as closed in the summary and are left out by **Open calls only**.
-- **In Queue** statuses: their prioritized calls are listed in their queue (**Next to analyse** of the [NQ Prioritization](#nq-prioritization)); a closed status is never In Queue.
+- **Closed** statuses count as closed in the summary, and as [analysed](#open-and-analysed).
+- **In Queue** statuses: their prioritized calls are listed in their queue (**Next to analyse** of the [NQ Prioritization](#nq-prioritization)) and count as [open](#open-and-analysed); a closed status is never In Queue.
 - **The first status** is that of the calls no [Status Rule](#status-rules) matches, such as the calls nobody has followed up yet.
-- **Default statuses:** Not Attended, Assigned and Under Analysis (In Queue), Analysis Finished, Under Implementation, Under Planning and Closed (closed). A call given a team or an analyst is Assigned while nobody attends it; an attended call is open, in one of the four phase statuses, until closed, and stays in its queue while Under Analysis (it leaves with Analysis Finished, Under Implementation, Under Planning or Closed).
+- **Default statuses:** Not Attended, Assigned and Under Analysis (In Queue), Analysis Finished, Under Implementation, Under Planning and Closed (closed). A call given a team or an analyst is Assigned while nobody attends it; an attended call goes through the four phase statuses until closed, and stays open and in its queue while Under Analysis (it leaves with Analysis Finished, Under Implementation, Under Planning or Closed).
 - **Default teams:** E2E Team, RAN Planning Coverage, RAN Planning Capacity, RF OPT (Hot Spots) WP2a, Operations, Netcheck and PCI Planning Team.
 - **Renaming** a status or team updates every call that uses it (and the Status Rules).
 - **Removing:** a team still used by a call, or a status still set by hand on a call, cannot be removed: move those calls first, or merge the team into another with **⤳** (Merge into…): on **Save** its calls go to that team, its members join it (a team open to everyone stays so) and it is removed. Calls whose status the rules gave follow the rules again when their status is removed.

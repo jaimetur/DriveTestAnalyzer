@@ -216,7 +216,8 @@ def executive_summary_panels(summary: dict[str, Any], breakdowns: list[dict[str,
     colours = _option_colours(options)
     cards = [
         ('Non-Qualified Calls', _number(total), 'Calls and tests that did not complete', 'total'),
-        ('Open', _number(summary.get('open')), f"{_share(summary.get('open') or 0, total)} still under follow-up", 'open'),
+        ('Open', _number(summary.get('open')), f"{_share(summary.get('open') or 0, total)} waiting for their analysis or under analysis", 'open'),
+        ('Analysed', _number(summary.get('analysed')), f"{_share(summary.get('analysed') or 0, total)} their analysis is done, closed or not", 'closed'),
         ('Closed', _number(summary.get('closed')), f"{_share(summary.get('closed') or 0, total)} resolved or not applicable", 'closed'),
         ('Attended', _number(summary.get('attended')), f"{_share(summary.get('attended') or 0, total)} followed up or commented", 'attended'),
         ('With Team', _number(summary.get('with_team')), f"{_share(summary.get('with_team') or 0, total)} have a responsible team", 'team'),
@@ -294,13 +295,13 @@ def progress_view_panels(progress: dict[str, Any], options: dict[str, Any], gran
                           implementation=(str(progress.get('implementation_status') or ''), int(summary.get('under_implementation') or 0)),
                           planning=(str(progress.get('planning_status') or ''), int(summary.get('under_planning') or 0))),
         ('First Follow-up', _days(summary.get('avg_days_to_first_follow_up')), 'Average from the call', 'team'),
-        ('Time to Close', _days(summary.get('avg_days_to_close')), 'Average from the call', 'commented'),
-        ('Closure Rate', f"{float(summary.get('closure_rate') or 0):.1f}%",
-         f"{_number(summary.get('queued_closed'))} of {_number(summary.get('queued'))} in a queue closed", 'closed'),
+        ('Time to Analyse', _days(summary.get('avg_days_to_analyse')), 'Average from the call', 'commented'),
+        ('Analysis Rate', f"{float(summary.get('analysis_rate') or 0):.1f}%",
+         f"{_number(summary.get('queued_analysed'))} of {_number(summary.get('queued'))} in a queue analysed · {_number(summary.get('queued_closed'))} closed", 'closed'),
         ('Activity', _number((summary.get('comments') or 0) + (summary.get('changes') or 0)),
          f"{_number(summary.get('comments'))} comments · {_number(summary.get('changes'))} changes", ''),
         *([('Tracked', _number(tracked.get('total')),
-            f"Left out: {_number(tracked.get('not_attended'))} not attended · {_number(tracked.get('closed'))} closed", 'commented')]
+            f"Left out: {_number(tracked.get('not_attended'))} not attended · {_number(tracked.get('analysed'))} analysed", 'commented')]
           if (tracked := progress.get('tracked')) else []),
     ]
     panels = []
@@ -326,11 +327,11 @@ def progress_view_panels(progress: dict[str, Any], options: dict[str, Any], gran
 
 
 def _workload_card(panel: Panel, left: float, top: float, width: float, height: float, title: str, rows: list[dict[str, Any]]) -> None:
-    """Open and closed calls per team or analyst as stacked bars."""
+    """The calls in their queue (not analysed yet) and those analysed per team or analyst as stacked bars."""
     panel.card(left, top, width, height)
     panel.text(left + 0.18, top + 0.16, title, 12, bold=True, color=DARK)
     legend_x = left + width - 0.18
-    for label, colour in (('Closed', '#2e8b57'), ('Open', RASPBERRY)):
+    for label, colour in (('Analysed', '#2e8b57'), ('In Queue', RASPBERRY)):
         text_width = panel.draw.textlength(label, font=_font(8)) / DPI
         panel.text(legend_x, top + 0.2, label, 8, color=MUTED, anchor='ra')
         legend_x -= text_width + 0.05
@@ -348,27 +349,27 @@ def _workload_card(panel: Panel, left: float, top: float, width: float, height: 
         y = top + 0.62 + index * 0.3
         panel.text(left + 0.18, y, str(row['name']), 9, bold=True, color=TEXT, width=label_width, anchor='lm')
         open_width = track_width * int(row['open']) / maximum
-        closed_width = track_width * int(row['closed']) / maximum
+        analysed_width = track_width * int(row.get('analysed') or 0) / maximum
         bar_top, bar_bottom = _px(y - 0.06), _px(y + 0.06)
         panel.draw.rounded_rectangle([_px(track_left), bar_top, _px(track_left + track_width), bar_bottom], radius=_px(0.06), fill=TRACK)
         if open_width:
             panel.draw.rounded_rectangle([_px(track_left), bar_top, _px(track_left + max(open_width, 0.05)), bar_bottom], radius=_px(0.06), fill=RASPBERRY)
-        if closed_width:
+        if analysed_width:
             start = track_left + open_width
-            panel.draw.rounded_rectangle([_px(start), bar_top, _px(start + max(closed_width, 0.05)), bar_bottom], radius=_px(0.06), fill='#2e8b57')
-        panel.text(left + width - 0.18, y, f"{_number(row['open'])} / {_number(row['closed'])}", 8.5, bold=True, color=DARK, anchor='rm')
+            panel.draw.rounded_rectangle([_px(start), bar_top, _px(start + max(analysed_width, 0.05)), bar_bottom], radius=_px(0.06), fill='#2e8b57')
+        panel.text(left + width - 0.18, y, f"{_number(row['open'])} / {_number(row.get('analysed'))}", 8.5, bold=True, color=DARK, anchor='rm')
 
 
 def _timeline_panel(periods: list[dict[str, Any]], granularity_label: str) -> BytesIO | None:
-    """Detected, attended and closed calls in a queue per period as bars, with the queue and tracked backlogs as lines, like the page."""
+    """Detected and analysed calls in a queue per period as bars, with the queue backlog (the calls not analysed yet) as a line, like the page."""
     shown = periods[-24:]
     if not shown:
         return None
     panel = Panel()
     panel.card(0, 0, panel.width, panel.height)
     panel.text(0.2, 0.16, f'Progress per {granularity_label}', 12, bold=True, color=DARK)
-    series = [('detected', 'Detected', '#8a6b76'), ('attended', 'Attended', '#e08a1e'), ('closed', 'Closed', '#2e8b57')]
-    lines = [('queued_backlog', 'Queue backlog', '#b0234f'), ('tracked_backlog', 'Tracked backlog', '#8c979e')]
+    series = [('detected', 'Detected', '#8a6b76'), ('analysed', 'Analysed', '#2e8b57')]
+    lines = [('queued_backlog', 'Queue backlog', '#b0234f')]
     legend_x = 3.2
     for _key, label, colour in [*series, *lines]:
         panel.draw.rounded_rectangle([_px(legend_x), _px(0.22), _px(legend_x + 0.14), _px(0.36)], radius=_px(0.03), fill=colour)
@@ -981,17 +982,20 @@ def _tracked(count: Any) -> str:
 
 
 def _pipeline_panel(lifecycle: dict[str, Any]) -> BytesIO:
-    """The indicators and the NQ Call Status pipeline of the page: the calls not attended, Open (the phase statuses, its
-    total being theirs) and the closed statuses, each card with its calls, share and age and the rules that set it."""
+    """The indicators and the NQ Call Status pipeline of the page: the statuses of the calls not analysed yet (Open) and
+    those of the analysed ones (Analysed, the closed statuses last) in two frames, each card with its calls, share and age and the rules that set it."""
     total = int(lifecycle.get('total') or 0)
     # The pipeline and its shares count only the calls in a queue: the tracked calls wait for nobody (shown apart).
     queued = int(lifecycle.get('queued', total) or 0)
     pipeline = lifecycle.get('pipeline') or []
     closed = sum(item['count'] for item in pipeline if item.get('closed'))
     closed_tracked = sum(int(item.get('tracked') or 0) for item in pipeline if item.get('closed'))
-    open_tracked = int(lifecycle.get('open_tracked') or 0)
-    open_names = list(lifecycle.get('open_statuses') or [])
-    open_total = int(lifecycle.get('open', total - closed) or 0)
+    # Each frame: its name, its statuses, its calls (the tracked ones apart), what they are and its colour.
+    frames = [(name, list(lifecycle.get(f'{key}_statuses') or []), int(lifecycle.get(key) or 0),
+               int(lifecycle.get(f'{key}_tracked') or 0), note, colour)
+              for name, key, note, colour in (('Open', 'open', 'waiting or under analysis', RASPBERRY),
+                                              ('Analysed', 'analysed', 'their analysis is done', '#2e8b57'))]
+    analysed_total, analysed_tracked = frames[1][2], frames[1][3]
     modes = lifecycle.get('modes') or {}
     waiting = lifecycle.get('not_attended')
     panel = Panel()
@@ -999,11 +1003,12 @@ def _pipeline_panel(lifecycle: dict[str, Any]) -> BytesIO:
         ('Calls', _number(total), f'{_number(queued)} in a queue · {_number(total - queued)} tracked', 'total'),
         ('Automatic Status', _number(modes.get('auto', 0)), f"{_share(modes.get('auto', 0), total)} follow the Status Rules", 'team'),
         ('Status by Hand', _number(modes.get('manual', 0)), f"{_share(modes.get('manual', 0), total)} chosen by an analyst", 'commented'),
-        # In the order a call goes through: In Queues, Not Attended, Open, Assigned, Attended, Under Analysis, Analysis
-        # Finished and Under Implementation (the statuses that have them), as the page.
+        # In the order a call goes through: In Queues with its three statuses, Attended, then Analysed and its statuses, as
+        # the page.
         *(lambda cards, implementation, planning: [
-            *cards[:2], ('Open', _number(open_total), f'{_share(open_total, queued)} assigned or attended, not closed{_tracked(open_tracked)}', 'open'),
-            cards[2], cards[-1], *cards[3:-1],
+            *cards[:4], cards[-1],
+            ('Analysed', _number(analysed_total), f'{_share(analysed_total, queued)} their analysis is done, closed or not{_tracked(analysed_tracked)}', 'closed'),
+            *cards[4:-1],
             *([('Under Implementation', _number(implementation['count']),
                 f"{_share(int(implementation['count'] or 0), queued)} analysed, being evaluated or implemented{_tracked(implementation.get('tracked'))}",
                 'team')] if implementation else []),
@@ -1017,10 +1022,11 @@ def _pipeline_panel(lifecycle: dict[str, Any]) -> BytesIO:
                              str(lifecycle.get('finished_status') or '')),
             next((item for item in pipeline if item.get('status') == 'Under Implementation'), None),
             next((item for item in pipeline if item.get('status') == 'Under Planning'), None)),
-        ('Stalled', _number(lifecycle.get('stalled_total', 0)), f"Open, no change for {lifecycle.get('stalled_days', 14)}+ days", 'attended'),
+        ('Stalled', _number(lifecycle.get('stalled_total', 0)), f"In analysis, no change for {lifecycle.get('stalled_days', 14)}+ days", 'attended'),
         ('Closed', _number(closed), f'{_share(closed, queued)} closed{_tracked(closed_tracked)}', 'closed'),
     ], 0, 0.95, compact=True)
-    steps = [*(item for item in pipeline if not item.get('closed')), *(item for item in pipeline if item.get('closed'))]
+    steps = [item for frame in frames for closing in (False, True) for item in pipeline
+             if item['status'] in frame[1] and bool(item.get('closed')) is closing]
     # The bar with the share of each status.
     x, bar_top = 0.0, 1.12
     for item in steps:
@@ -1028,29 +1034,29 @@ def _pipeline_panel(lifecycle: dict[str, Any]) -> BytesIO:
         if width > 0:
             panel.draw.rectangle([_px(x), _px(bar_top), _px(x + width), _px(bar_top + 0.09)], fill=item.get('color') or '#b8c0c6')
         x += width
-    # The cards: as wide as one another, with arrows between them and the Open frame around the phase statuses.
+    # The cards: as wide as one another, with arrows between them, in the frame of their group.
     arrow, pad, card_top, card_bottom = 0.32, 0.12, 1.62, panel.height - 0.16
-    grouped = [item for item in steps if item['status'] in open_names]
+    shown_frames = [frame for frame in frames if any(item['status'] in frame[1] for item in steps)]
     arrows = (len(steps) - 1) - max(0, len([item for item in steps if item.get('closed')]) - 1)
-    width = (panel.width - arrows * arrow - (2 * pad if grouped else 0)
+    width = (panel.width - arrows * arrow - 2 * pad * len(shown_frames)
              - 0.08 * max(0, len([item for item in steps if item.get('closed')]) - 1)) / max(1, len(steps))
     head_top, rules_top = card_top + 0.2, card_top + 1.05
     x = 0.0
     frame_left = None
     for index, item in enumerate(steps):
-        in_group = item['status'] in open_names
+        name_of, names, calls, tracked, note, colour = next(frame for frame in frames if item['status'] in frame[1])
         previous = steps[index - 1] if index else None
         if previous is not None:
             if item.get('closed') and previous.get('closed'):
                 x += 0.08
             else:
-                if previous['status'] in open_names and not in_group:
+                if previous['status'] not in names:
                     x += pad
                 # The arrow to the closed statuses is green, as the page's.
                 panel.text(x + arrow / 2, (card_top + card_bottom) / 2, '→', 13, bold=True,
                            color='#2e8b57' if item.get('closed') else MUTED, anchor='mm')
                 x += arrow
-        if in_group and frame_left is None:
+        if frame_left is None:
             frame_left = x
             x += pad
         panel.card(x, card_top, width, card_bottom - card_top, item.get('color') or '#b8c0c6')
@@ -1067,18 +1073,21 @@ def _pipeline_panel(lifecycle: dict[str, Any]) -> BytesIO:
         _dashes(panel, (x + 0.14, rules_top), (x + width - 0.14, rules_top))
         _rule_lines(panel, x + 0.14, rules_top + 0.2, inner, card_bottom - 0.14, item['status'], lifecycle)
         x += width
-        if in_group and (index + 1 == len(steps) or steps[index + 1]['status'] not in open_names):
+        if index + 1 == len(steps) or steps[index + 1]['status'] not in names:
             right = x + pad
-            _dashed_frame(panel, frame_left, card_top - 0.24, right - frame_left, card_bottom - card_top + 0.36, RASPBERRY)
-            label = f"{_share(open_total, queued)} · attended and not closed: {' + '.join(open_names)}{_tracked(open_tracked)}"
-            label_width = min(right - frame_left - 0.4, 0.95 + panel.draw.textlength(label, font=_font(7.5)) / DPI)
+            _dashed_frame(panel, frame_left, card_top - 0.24, right - frame_left, card_bottom - card_top + 0.36, colour)
+            label = f'{_share(calls, queued)} · {note}{_tracked(tracked)}'
+            # Its name, its calls and what they are, one after the other.
+            count_left = 0.12 + panel.draw.textlength(name_of.upper(), font=_font(7.5, True)) / DPI + 0.1
+            note_left = count_left + panel.draw.textlength(_number(calls), font=_font(10, True)) / DPI + 0.1
+            label_width = min(right - frame_left - 0.4, note_left + 0.15 + panel.draw.textlength(label, font=_font(7.5)) / DPI)
             panel.draw.rounded_rectangle([_px(frame_left + 0.2), _px(card_top - 0.38), _px(frame_left + 0.2 + label_width),
-                                          _px(card_top - 0.1)], radius=_px(0.14), fill='white', outline=RASPBERRY,
+                                          _px(card_top - 0.1)], radius=_px(0.14), fill='white', outline=colour,
                                          width=max(2, _px(0.01)))
-            panel.text(frame_left + 0.32, card_top - 0.24, 'OPEN', 7.5, bold=True, color=MUTED, anchor='lm')
-            panel.text(frame_left + 0.68, card_top - 0.24, _number(open_total), 10, bold=True, color=DARK, anchor='lm')
-            panel.text(frame_left + 0.68 + panel.draw.textlength(_number(open_total), font=_font(10, True)) / DPI + 0.1,
-                       card_top - 0.24, label, 7.5, color=MUTED, width=label_width - 0.95, anchor='lm')
+            panel.text(frame_left + 0.32, card_top - 0.24, name_of.upper(), 7.5, bold=True, color=MUTED, anchor='lm')
+            panel.text(frame_left + 0.2 + count_left, card_top - 0.24, _number(calls), 10, bold=True, color=DARK, anchor='lm')
+            panel.text(frame_left + 0.2 + note_left, card_top - 0.24, label, 7.5, color=MUTED, width=label_width - note_left - 0.05,
+                       anchor='lm')
             frame_left = None
     return panel.png()
 

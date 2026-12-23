@@ -3321,12 +3321,13 @@ def panel(repository: Any, filters: Any, username: str, view: str = 'all') -> di
     definitions = nq.list_fields(repository)
     filters = nq._resolve_key_filters(repository, filters if isinstance(filters, dict) else {})
     closed = [item['name'] for item in options['statuses'] if item['closed']]
-    closed_names = {name.casefold() for name in closed}
     # The NQ Call Status decides (tickets #172, #173): a prioritized call is in its queue while its status is one of the
     # queues (waiting for an analyst or under analysis); it waits while its status is one of the calls nobody attended.
     lists = nq.queue_statuses(options, nq.status_rules(repository))
     in_queue_names = {name.casefold() for name in lists['in_queue']}
     waiting_names = {name.casefold() for name in lists['waiting']}
+    # Open: not analysed yet, waiting or under analysis (ticket #306).
+    analysed_names = {name.casefold() for name in lists['analysed']}
     base, base_params = nq._base_sql(nq.untracked_status(repository, options), repository, nq._scope(filters))
     where, params = nq._filter_sql(filters, username, closed, definitions)
     with repository.connection() as connection:
@@ -3344,7 +3345,7 @@ def panel(repository: Any, filters: Any, username: str, view: str = 'all') -> di
     for row in rows:
         row['group_key'], row['group_size'] = row['repeat_key'], row['repeat_size']
         row['repeated'] = 'Yes' if row['group_key'] else 'No'
-    is_open = [str(row['status'] or '').casefold() not in closed_names for row in rows]
+    is_open = [str(row['status'] or '').casefold() not in analysed_names for row in rows]
     attended = [str(row['status'] or '').casefold() not in waiting_names for row in rows]
     listed = [str(row['status'] or '').casefold() in in_queue_names for row in rows]
     strategy = settings['strategy']
@@ -3468,16 +3469,16 @@ def panel(repository: Any, filters: Any, username: str, view: str = 'all') -> di
             return str(row['queue'] or '')
         return spot_queue.get(row['cluster_key'] or '', '') if row['prioritization'] == TRACK_ONLY else ''
     queue_spots: dict[tuple[str, str], int] = {}
-    # The calls of the queue in each hotspot that no longer wait: attended and still open (in progress), or closed.
+    # The calls of the queue in each hotspot that no longer wait: under analysis (in progress), or analysed.
     spot_states: dict[tuple[str, str], dict[str, int]] = {}
     for row, opened, followed in zip(rows, is_open, attended):
         name = queue_of_spot(row)
         if name and row['cluster_key']:
             spot = (name, row['cluster_key'])
             queue_spots[spot] = queue_spots.get(spot, 0) + 1
-            counts = spot_states.setdefault(spot, {'progress': 0, 'closed': 0, 'tracked': 0})
+            counts = spot_states.setdefault(spot, {'progress': 0, 'analysed': 0, 'tracked': 0})
             counts['progress'] += bool(opened and followed)
-            counts['closed'] += not opened
+            counts['analysed'] += not opened
             counts['tracked'] += row['prioritization'] == TRACK_ONLY
     # The waiting Track only calls a hotspot of a queue takes along, with the queue of their hotspot.
     joined = [{**row, 'queue': spot_queue[row['cluster_key']]} for row in tracked
@@ -3578,7 +3579,7 @@ def panel(repository: Any, filters: Any, username: str, view: str = 'all') -> di
                 'campaign': compact_campaign_value(first['campaign']) or first['campaign'], 'priority': first['priority'],
                 'step': first.get('queue_step'), 'list': first.get('queue_list') or '', 'rule': first['priority_rule'],
                 'waiting': sum(not row.get('in_analysis') for row in members), 'calls': queue_spots[(item['name'], key)],
-                'in_progress': spot_states[(item['name'], key)]['progress'], 'closed': spot_states[(item['name'], key)]['closed'],
+                'in_progress': spot_states[(item['name'], key)]['progress'], 'analysed': spot_states[(item['name'], key)]['analysed'],
                 # Its Track only calls, which it takes along (ticket #126).
                 'tracked': spot_states[(item['name'], key)]['tracked'],
                 'assigned': sum(queue_state(row) == QUEUE_ANALYST for row in members),

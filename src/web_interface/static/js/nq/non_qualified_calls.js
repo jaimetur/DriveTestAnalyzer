@@ -56,7 +56,7 @@
     removed: 'A newer CDR that covers its campaign and day no longer has it: NetCheck removed it after its review',
     qualified: 'Completed in a more recent CDR',
   };
-  const STATE_LABELS = {closed: 'Closed', attended: 'Attended', not_attended: 'Not attended', in_queue: 'In a queue', queued_not_attended: 'Not attended in a queue', in_queues: 'Not Attended', queued_assigned: 'Assigned, not attended yet', queued_analysis: 'Under analysis in a queue', queued_now: 'In Queues', queued_attended: 'Attended', tracked: 'Tracked (in no queue)', with_team: 'With team',
+  const STATE_LABELS = {closed: 'Closed', attended: 'Attended', not_attended: 'Not attended', in_queue: 'In a queue', queued_not_attended: 'Not attended in a queue', in_queues: 'Not Attended', queued_assigned: 'Assigned, not attended yet', queued_analysis: 'Under analysis in a queue', queued_now: 'In Queues', queued_attended: 'Attended', queued_analysed: 'Analysed in a queue', analysed: 'Analysed', tracked: 'Tracked (in no queue)', with_team: 'With team',
     assigned: 'Assigned', commented: 'Commented', labelled: 'With a root cause', suggested: 'Suggested root cause',
     identified: 'RCA identified', not_identified: 'RCA not identified', open: 'Open', stalled: 'Stalled'};
   // Filters set by clicking the Progress View and the Root Cause Analysis; they have no select of their own.
@@ -71,7 +71,7 @@
   // The map of the open call paints the group that filters the list (set once the map is mounted).
   let refreshCallMap = () => {};
   // The values of the Follow-up filter (also set by the indicator cards), in their order.
-  const FOLLOW_UP_STATES = ['attended', 'not_attended', 'in_queues', 'queued_assigned', 'queued_analysis', 'queued_now', 'queued_attended', 'queued_not_attended', 'in_queue', 'tracked', 'open', 'stalled', 'closed', 'with_team', 'assigned', 'commented', 'labelled',
+  const FOLLOW_UP_STATES = ['attended', 'not_attended', 'in_queues', 'queued_assigned', 'queued_analysis', 'queued_now', 'queued_attended', 'queued_not_attended', 'in_queue', 'tracked', 'open', 'stalled', 'analysed', 'queued_analysed', 'closed', 'with_team', 'assigned', 'commented', 'labelled',
     'identified', 'not_identified'];
   const HISTORY_LABELS = {status: 'Status', status_auto: 'Status (automatic)', status_mode: 'Status Set', team: 'Team',
     analyst: 'Analyst', reviewer: 'Reviewer', root_domain: 'Root Domain', root_category: 'Root Category', root_cause: 'Root Cause',
@@ -959,7 +959,8 @@
     const summary = result.summary;
     const cards = [
       ['Non-Qualified Calls', number(summary.total), 'Calls and tests that did not complete', 'total', {clear: CARD_FILTERS}],
-      ['Open', number(summary.open), `${percent(summary.open, summary.total)} still under follow-up`, 'open', {pairs: [['open_only', true]]}],
+      ['Open', number(summary.open), `${percent(summary.open, summary.total)} waiting for their analysis or under analysis`, 'open', {pairs: [['open_only', true]]}],
+      ['Analysed', number(summary.analysed), `${percent(summary.analysed, summary.total)} their analysis is done, closed or not`, 'closed', {pairs: [['state', 'analysed']]}],
       ['Closed', number(summary.closed), `${percent(summary.closed, summary.total)} resolved or not applicable`, 'closed', {pairs: [['state', 'closed']]}],
       ['Attended', number(summary.attended), `${percent(summary.attended, summary.total)} followed up or commented`, 'attended', {pairs: [['state', 'attended']]}],
       ['With Team', number(summary.with_team), `${percent(summary.with_team, summary.total)} have a responsible team`, 'team', {pairs: [['state', 'with_team']]}],
@@ -2676,14 +2677,14 @@
     }
     table.replaceChildren(head, body);
   };
-  // Detected, attended and closed calls in a queue per period, with the backlog of the calls in a queue and that of the
-  // tracked calls (in no queue) apart, as lines.
+  // Detected and analysed calls in a queue per period, with the queue backlog as a line: the calls not analysed yet at the
+  // end of each period (ticket #306).
   const timelineChart = (periods) => {
     const host = $('nq-timeline-chart');
     const shown = periods.slice(-24);
     if (!shown.length) { host.replaceChildren(node('p', 'No dated activity for this selection.', 'nq-muted')); return; }
-    const series = [['detected', 'Detected', '#8a6b76'], ['attended', 'Attended', '#e08a1e'], ['closed', 'Closed', '#2e8b57']];
-    const lines = [['queued_backlog', 'Queue backlog', '#b0234f', ''], ['tracked_backlog', 'Tracked backlog', '#8c979e', 'is-tracked']];
+    const series = [['detected', 'Detected', '#8a6b76'], ['analysed', 'Analysed', '#2e8b57']];
+    const lines = [['queued_backlog', 'Queue backlog', '#b0234f', '']];
     const width = Math.max(640, shown.length * 64);
     const height = 240;
     const top = 16;
@@ -2760,12 +2761,12 @@
           `${percent(summary.under_planning || 0, summary.queued)} analysed, the measure planned`, 'commented'),
         {pairs: [['status', progress.planning_status], ['state', 'in_queue']]})] : [])),
       drillCard(kpiCard('First Follow-up', days(summary.avg_days_to_first_follow_up), 'Average from the call', 'team'), {pairs: [['state', 'attended']]}),
-      drillCard(kpiCard('Time to Close', days(summary.avg_days_to_close), 'Average from the call', 'commented'), {pairs: [['state', 'closed']]}),
-      drillCard(kpiCard('Closure Rate', `${summary.closure_rate.toFixed(1)}%`, `${number(summary.queued_closed)} of ${number(summary.queued)} in a queue closed`, 'closed'), {pairs: [['state', 'closed']]}),
+      drillCard(kpiCard('Time to Analyse', days(summary.avg_days_to_analyse), 'Average from the call', 'commented'), {pairs: [['state', 'queued_analysed']]}),
+      drillCard(kpiCard('Analysis Rate', `${summary.analysis_rate.toFixed(1)}%`, `${number(summary.queued_analysed)} of ${number(summary.queued)} in a queue analysed · ${number(summary.queued_closed)} closed`, 'closed'), {pairs: [['state', 'queued_analysed']]}),
       drillCard(kpiCard('Activity', number(summary.comments + summary.changes), `${number(summary.comments)} comments · ${number(summary.changes)} changes · ${number(summary.contributors)} users`), {pairs: [['state', 'attended']]}),
       // The tracked calls (in no queue), left out of every other statistic of the panel.
       ...(progress.tracked ? [drillCard(kpiCard('Tracked', number(progress.tracked.total),
-        `Left out: ${number(progress.tracked.not_attended)} not attended · ${number(progress.tracked.closed)} closed`, 'commented'),
+        `Left out: ${number(progress.tracked.not_attended)} not attended · ${number(progress.tracked.analysed)} analysed`, 'commented'),
       {pairs: [['state', 'tracked']]})] : []),
     );
     $('nq-pies').replaceChildren(...progress.distributions.map((distribution) => donut(distribution)));
@@ -2774,10 +2775,10 @@
     timelineChart(progress.periods);
     const periods = [...progress.periods].reverse();
     statsTable($('nq-timeline-table'), [label, 'Detected', 'Attended', 'Comments', ...progress.statuses.map((status) => `→ ${status}`),
-      'Closed', 'Reopened', 'Queue Backlog', 'Tracked Backlog', 'Avg Days to Close'],
+      'Analysed', 'Back to Analysis', 'Closed', 'Reopened', 'Queue Backlog', 'Tracked Backlog', 'Avg Days to Analyse'],
     periods.map((period) => [period.period, number(period.detected), number(period.attended), number(period.comments),
-      ...progress.statuses.map((status) => number(period.statuses[status] || 0)), number(period.closed), number(period.reopened),
-      number(period.queued_backlog || 0), number(period.tracked_backlog || 0), period.avg_days_to_close === null ? '—' : period.avg_days_to_close.toFixed(1)]),
+      ...progress.statuses.map((status) => number(period.statuses[status] || 0)), number(period.analysed), number(period.requeued), number(period.closed), number(period.reopened),
+      number(period.queued_backlog || 0), number(period.tracked_backlog || 0), period.avg_days_to_analyse === null ? '—' : period.avg_days_to_analyse.toFixed(1)]),
     {drillRow: (index) => [['period', `${progress.granularity}:${periods[index].period}`]]});
     const agingTotal = progress.aging.reduce((sum, item) => sum + item.count, 0);
     const maxAge = Math.max(1, ...progress.aging.map((item) => item.count));
@@ -2798,9 +2799,9 @@
     // Analysed: the calls past their analysis (Analysis Finished, Under Implementation, Under Planning or Closed).
     const workload = (rows) => rows.map((row) => [row.name, number(row.open), number(row.analysed || 0), number(row.closed), number(row.total)]);
     const person = (name) => (name === 'Unassigned' ? state.unassigned : name);
-    statsTable($('nq-team-workload'), ['Team', 'Open', 'Analysed', 'Closed', 'Total'], workload(progress.teams),
+    statsTable($('nq-team-workload'), ['Team', 'In Queue', 'Analysed', 'Closed', 'Total'], workload(progress.teams),
       {drillRow: (index) => [['team', person(progress.teams[index].name)]]});
-    statsTable($('nq-analyst-workload'), ['Analyst', 'Open', 'Analysed', 'Closed', 'Total'],
+    statsTable($('nq-analyst-workload'), ['Analyst', 'In Queue', 'Analysed', 'Closed', 'Total'],
       workload(progress.analysts.map((row) => ({...row, name: row.name === 'Unassigned' ? row.name : userName(row.name)}))),
       {drillRow: (index) => [['analyst', person(progress.analysts[index].name)]]});
     // Comments: those of the Activity tab and the long texts written in the other tabs of the call.
@@ -3167,9 +3168,8 @@
     drillCard(kpiCard('Attended', number(attended), `${percent(attended, base)} followed up, in any later status`, 'open'),
       {pairs: [['state', 'queued_attended']]}),
   ];
-  // The follow-up cards of Lifecycle & Phases, in the order a call goes through: In Queues, Not Attended, Open (Assigned
-  // and the phase statuses), Assigned, Attended, then of the attended Under Analysis, Analysis Finished and Under
-  // Implementation (the statuses that have them).
+  // The follow-up cards of Lifecycle & Phases, in the order a call goes through: In Queues with its three statuses,
+  // Attended, then Analysed (with the closed calls) and its statuses.
   const IMPLEMENTATION_STATUS = 'Under Implementation';
   const PLANNING_STATUS = 'Under Planning';
   const lifecycleFollowUpCards = (life, queued) => {
@@ -3182,9 +3182,9 @@
     const finished = life.finished_status ? cards.at(-2) : null;
     const implementation = life.pipeline.find((item) => item.status === IMPLEMENTATION_STATUS);
     const planning = life.pipeline.find((item) => item.status === PLANNING_STATUS);
-    const open = drillCard(kpiCard('Open', number(life.open), `${percent(life.open, queued)} assigned or attended, not closed${trackedNote(life.open_tracked)}`, 'open'),
-      {pairs: [['state', 'open']]});
-    return [inQueues, notAttended, open, assigned, attended, analysis, ...(finished ? [finished] : []),
+    const analysed = drillCard(kpiCard('Analysed', number(life.analysed), `${percent(life.analysed, queued)} their analysis is done, closed or not${trackedNote(life.analysed_tracked)}`, 'closed'),
+      {pairs: [['state', 'analysed']]});
+    return [inQueues, notAttended, assigned, analysis, attended, analysed, ...(finished ? [finished] : []),
       ...(implementation ? [drillCard(kpiCard(IMPLEMENTATION_STATUS, number(implementation.count),
         `${percent(implementation.count, queued)} analysed, being evaluated or implemented${trackedNote(implementation.tracked)}`, 'team'),
       {pairs: [['status', IMPLEMENTATION_STATUS], ['state', 'in_queue']]})] : []),
@@ -3206,32 +3206,36 @@
       drillCard(kpiCard('Status by Hand', number(life.modes.manual), `${percent(life.modes.manual, total)} chosen by an analyst`, 'commented'),
         {pairs: [['status_mode', 'manual']]}),
       ...lifecycleFollowUpCards(life, queued),
-      drillCard(kpiCard('Stalled', number(life.stalled_total), `Open, no change for ${life.stalled_days}+ days`, 'attended'),
+      drillCard(kpiCard('Stalled', number(life.stalled_total), `Assigned or under analysis, no change for ${life.stalled_days}+ days`, 'attended'),
         {pairs: [['state', 'stalled']]}),
       drillCard(kpiCard('Closed', number(closed), `${percent(closed, queued)} closed${trackedNote(closedTracked)}`, 'closed'), {pairs: [['state', 'closed']]}),
     );
-    // The pipeline: the calls not attended, Open (the phase statuses an attended call goes through, its total being
-    // theirs), then the closed statuses.
-    const steps = [...life.pipeline.filter((item) => !item.closed), ...life.pipeline.filter((item) => item.closed)];
+    // The pipeline in two frames, each with the total of its statuses: Open (the calls not analysed yet) and Analysed (those
+    // that no longer depend on the analysts), the closed statuses last.
+    const groups = [{name: 'Open', state: 'open', names: life.open_statuses || [], count: life.open, tracked: life.open_tracked, note: 'waiting or under analysis'},
+      {name: 'Analysed', state: 'analysed', names: life.analysed_statuses || [], count: life.analysed, tracked: life.analysed_tracked, note: 'their analysis is done'}];
+    const steps = groups.flatMap((item) => [false, true].flatMap((closing) => life.pipeline
+      .filter((step) => item.names.includes(step.status) && Boolean(step.closed) === closing)));
     const pipeline = $('nq-life-pipeline');
     pipeline.replaceChildren(stackedBar(steps.map((item) => ({label: item.status, count: item.count, color: item.color})), queued));
     const flow = node('div', undefined, 'nq-pipeline-steps');
-    const openNames = life.open_statuses || [];
-    let group = null;
+    const hosts = {};
     steps.forEach((item, index) => {
-      const inOpen = openNames.includes(item.status);
-      if (inOpen && !group) {
-        flow.append(node('span', '→', 'nq-pipeline-arrow'));
-        group = node('div', undefined, 'nq-pipeline-group');
-        const head = drillCard(node('div', undefined, 'nq-pipeline-group-head'), {pairs: [['state', 'open']]});
-        head.append(node('span', 'Open', 'nq-pipeline-name'), node('strong', number(life.open)),
-          node('span', `${percent(life.open, queued)} · attended and not closed: ${openNames.join(' + ')}${trackedNote(life.open_tracked)}`, 'nq-kpi-note'));
-        group.append(head, node('div', undefined, 'nq-pipeline-group-steps'));
-        flow.append(group);
+      const group = groups.find((entry) => entry.names.includes(item.status));
+      if (!hosts[group.state]) {
+        if (index) flow.append(node('span', '→', 'nq-pipeline-arrow'));
+        const frame = node('div', undefined, `nq-pipeline-group is-${group.state}`);
+        frame.style.flexGrow = String(steps.filter((step) => group.names.includes(step.status)).length);
+        const head = drillCard(node('div', undefined, 'nq-pipeline-group-head'), {pairs: [['state', group.state]]});
+        head.append(node('span', group.name, 'nq-pipeline-name'), node('strong', number(group.count)),
+          node('span', `${percent(group.count, queued)} · ${group.note}${trackedNote(group.tracked)}`, 'nq-kpi-note'));
+        hosts[group.state] = node('div', undefined, 'nq-pipeline-group-steps');
+        frame.append(head, hosts[group.state]);
+        flow.append(frame);
       }
-      const host = inOpen ? group.lastChild : flow;
-      if (index && !item.closed && (!inOpen || host.childElementCount)) host.append(node('span', '→', 'nq-pipeline-arrow'));
-      if (item.closed && !steps[index - 1]?.closed && index) flow.append(node('span', '⇒', 'nq-pipeline-arrow is-closing'));
+      const host = hosts[group.state];
+      if (host.childElementCount && !item.closed) host.append(node('span', '→', 'nq-pipeline-arrow'));
+      if (host.childElementCount && item.closed && !steps[index - 1]?.closed) host.append(node('span', '⇒', 'nq-pipeline-arrow is-closing'));
       const step = node('button', undefined, `nq-pipeline-step${item.closed ? ' is-closed' : ''}`);
       step.type = 'button';
       step.style.setProperty('--nq-step', item.color || '#b8c0c6');
@@ -4183,16 +4187,16 @@
           : node('span', part, conditionKeys[part] ? `nq-condition-value is-cond-${conditionKeys[part]}` : '')));
       return element;
     };
-    // The follow-up of the calls of a step in a stacked bar over its own calls: waiting (open and not attended yet), in
-    // progress (attended, still open) and closed, the calls waiting beside it.
+    // The follow-up of the calls of a step in a stacked bar over its own calls: waiting (not attended yet), under analysis
+    // and analysed (closed or not), the calls waiting beside it.
     const followUpBar = (rule) => {
       const progress = Math.max(0, rule.open - rule.waiting);
-      const closed = Math.max(0, rule.calls - rule.open);
+      const analysed = Math.max(0, rule.calls - rule.open);
       const element = node('span', undefined, 'nq-step-bar');
       const track = node('span', undefined, 'nq-step-bar-track');
       const bar = node('span', undefined, 'nq-step-flow');
       bar.style.width = rule.calls ? '100%' : '0';
-      [['waiting', rule.waiting], ['progress', progress], ['closed', closed]].forEach(([kind, count]) => {
+      [['waiting', rule.waiting], ['progress', progress], ['analysed', analysed]].forEach(([kind, count]) => {
         if (!count) return;
         const part = node('span', undefined, `is-${kind}`);
         part.style.flexGrow = String(count);
@@ -4200,7 +4204,7 @@
       });
       track.append(bar);
       element.append(track, node('span', number(rule.waiting), `nq-step-bar-value${rule.waiting ? ' is-waiting' : ''}`));
-      element.title = `${number(rule.calls)} calls: ${number(rule.waiting)} waiting, ${number(progress)} in progress and ${number(closed)} closed`;
+      element.title = `${number(rule.calls)} calls: ${number(rule.waiting)} waiting, ${number(progress)} under analysis and ${number(analysed)} analysed`;
       return element;
     };
     // The scoring points the calls of a step lose, in a bar against the step that loses the most in the tab.
@@ -4258,9 +4262,9 @@
       const most = {points: Math.max(0, ...rows.map((rule) => Number(rule.points || 0)))};
       const table = failureTable(columns, rows.map((rule) => stepRow(rule, most)));
       table.classList.add('nq-priority-steps-summary');
-      table.querySelector('th:nth-child(9)').title = 'The calls of the step: waiting (open and not attended yet), in progress (attended, still open) and closed, over the calls of the step; the number tells those waiting';
+      table.querySelector('th:nth-child(9)').title = 'The calls of the step: waiting (not attended yet), under analysis and analysed (closed or not), over the calls of the step; the number tells those waiting';
       const legend = node('p', undefined, 'nq-step-legend');
-      legend.append(...[['waiting', 'Waiting'], ['progress', 'In progress'], ['closed', 'Closed']].map(([kind, text]) => {
+      legend.append(...[['waiting', 'Waiting'], ['progress', 'Under analysis'], ['analysed', 'Analysed']].map(([kind, text]) => {
         const item = node('span', undefined, 'nq-step-legend-item');
         item.append(node('i', '', `is-${kind}`), text);
         return item;
@@ -4605,15 +4609,15 @@
         waiting.append(count, ...ownerLines,
           // Its Track only calls, which the hotspot takes along (ticket #126).
           ...(item.tracked ? [node('small', `${number(item.tracked)} Track only`, 'is-tracked')] : []),
-          ...(item.in_progress ? [node('small', `${number(item.in_progress)} in progress`, 'is-progress')] : []),
-          ...(item.closed ? [node('small', `${number(item.closed)} closed`, 'is-closed')] : []));
+          ...(item.in_progress ? [node('small', `${number(item.in_progress)} under analysis`, 'is-progress')] : []),
+          ...(item.analysed ? [node('small', `${number(item.analysed)} analysed`, 'is-analysed')] : []));
         return [{text: number(item.position), className: 'nq-queue-position'},
           {node: id, pairs: [['hotspot', item.key]], reveal: 'section-nq-calls', className: 'nq-failure-name',
             title: `${number(item.waiting)} waiting of the ${number(item.calls)} calls of the hotspot in this queue, its Track only calls too (${item.nr_mode || '—'}): click to see them`},
           {text: item.priority || '—', className: `nq-queue-priority is-${String(item.priority || '').toLowerCase()}`},
           ...stepCells(item), item.operator || '—', item.campaign || '—',
           {node: waiting, className: 'nq-queue-waiting',
-            title: `${number(item.waiting)} of its ${number(item.calls)} calls in this queue wait (open and not attended yet); ${number(item.tracked || 0)} of its calls are Track only, which the hotspot takes along with their Priority; ${number(item.assigned)} of the waiting ones already have an Analyst${ownerList ? ` (owners of the waiting calls:\n${ownerList})` : ''}; ${number(item.in_progress || 0)} in progress (attended, still open) and ${number(item.closed || 0)} closed`},
+            title: `${number(item.waiting)} of its ${number(item.calls)} calls in this queue wait (open and not attended yet); ${number(item.tracked || 0)} of its calls are Track only, which the hotspot takes along with their Priority; ${number(item.assigned)} of the waiting ones already have an Analyst${ownerList ? ` (owners of the waiting calls:\n${ownerList})` : ''}; ${number(item.in_progress || 0)} under analysis and ${number(item.analysed || 0)} analysed`},
           {text: points(item.gain), className: 'nq-queue-number', title: 'Expected Gain of its waiting calls together'},
           item.level ? {text: item.level, className: 'nq-failure-name nq-priority-level', color: levelColors[item.level]} : '—',
           ...actionCells(item.call_keys || [], item.free_keys || [], `hotspot ${item.id}`)];

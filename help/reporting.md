@@ -140,7 +140,7 @@ Each module has its own, at the top of its card and in amber so they stand out (
 
 **Network Insights:** Technology, Split by, the LTE and NR coverage and interference thresholds, the overshooting distance, the map grid and the Environments.
 
-**Non-Qualified Calls:** the period of the progress timeline, every call or open calls only, whether the Root Cause Analysis counts the suggested root causes, and whether its charts show the Not classified calls and the Lifecycle the calls without a value.
+**Non-Qualified Calls:** the period of the progress timeline, every call or open calls only (those [not analysed yet](non-qualified-calls.md#open-and-analysed)), whether the Root Cause Analysis counts the suggested root causes, and whether its charts show the Not classified calls and the Lifecycle the calls without a value.
 
 **CDR Analysis:** the **Global Comparison** (Auto by default) and **Global CDF Comparison** (Operator by default) of the charts, and the metrics of each CDR type (every metric, also those added later, when none is chosen). Its Campaigns choose the CDRs of the NR Mode of the report that the combined CDR tables include (the Final CDR of a campaign before its Weekly and Daily CDRs, or the **Active?** choice, see [CDR Stage](workspace-management.md#cdr-stage-final-weekly-and-daily)), the common filters filter their rows, and each CDR starts with a cover named after it, followed by the parts chosen for its type.
 
