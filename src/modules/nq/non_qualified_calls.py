@@ -7900,15 +7900,16 @@ def _progress_of(calls: list[Any], history: list[Any], comments: list[Any], opti
             continue
         new_value, old_value = str(new_value), str(old_value)
         target['statuses'][new_value] = target['statuses'].get(new_value, 0) + 1
-        # Analysed: the call moved past its analysis by the change of the user.
-        if new_value.casefold() in analysed_names and old_value.casefold() not in analysed_names:
+        # Analysed: the call moved past its analysis by the change of the user. (Told by its changes so far, not by the old
+        # value of each one: some calls have the same move recorded twice, and it counts once.)
+        if new_value.casefold() in analysed_names and key not in analysed_at:
             user['analysed'] += 1
             target['analysed'] += 1
             analysed_at[key] = moment
             moved[key] = moved.get(key, 0) - 1
-        elif old_value.casefold() in analysed_names and new_value.casefold() not in analysed_names:
+        elif new_value.casefold() not in analysed_names and key in analysed_at:
             target['requeued'] += 1
-            analysed_at.pop(key, None)
+            analysed_at.pop(key)
             moved[key] = moved.get(key, 0) + 1
         if new_value.casefold() in closed_names and old_value.casefold() not in closed_names:
             target['closed'] += 1

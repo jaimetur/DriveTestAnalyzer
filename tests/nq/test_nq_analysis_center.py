@@ -2039,6 +2039,13 @@ def test_the_progress_view_counts_the_statuses_the_rules_set(client, tmp_path):
     assert (listed['open'], listed['analysed'], listed['closed']) == (len(calls) - 2, 2, 1)
     life = client.post('/api/non-qualified-calls/lifecycle', json={'filters': {}}).json()
     assert (life['open'], life['analysed'], life['in_queues_now']) == (len(calls) - 2, 2, len(calls) - 2)
+    # The same move recorded twice in the history of a call counts once.
+    with core.repository.connection() as connection:
+        connection.execute(f"INSERT INTO {nq.NQ_CALL_HISTORY_TABLE} (uid, call_key, field, old_value, new_value, changed_by, changed_at) "
+                           f"SELECT uid || '-again', call_key, field, old_value, new_value, changed_by, changed_at FROM {nq.NQ_CALL_HISTORY_TABLE} "
+                           "WHERE field IN ('status', 'status_auto') AND new_value = 'Under Implementation'")
+    progress = client.post('/api/non-qualified-calls/progress', json={'filters': {}, 'granularity': 'week'}).json()
+    assert sum(period['analysed'] for period in progress['periods']) == 2 and progress['periods'][-1]['queued_backlog'] == len(calls) - 2
     # A call taken up again goes back to its queue, and to the backlog.
     patch(client, calls['0xB2'], {'fields': {'implementation_status': '', 'analysis_status': 'Ongoing'}})
     progress = client.post('/api/non-qualified-calls/progress', json={'filters': {}, 'granularity': 'week'}).json()
