@@ -1305,6 +1305,15 @@ def test_admins_import_the_analyses_of_the_previous_tool_by_join_id(client, tmp_
     assert '<input type="checkbox" id="nq-life-show-empty"> Show Empty Status</label>' in page
     # On a phone the progress per period and the stalled calls keep their main columns, the rest in a line below (ticket #321).
     assert "{main: [0, 3, 4]}" in script and "'nq-phone-line'" in script and '.nq-stats-table .nq-phone-line { display: none; }' in styles
+    # The moves to each status have a table of their own, on the page and in the documents.
+    assert 'id="nq-status-moves"' in page and "statsTable($('nq-status-moves'), [label, ...progress.statuses]," in script
+    from src.modules.nq import non_qualified_calls_export as export
+    progress = {'granularity': 'week', 'statuses': ['Assigned'], 'activity': [], 'periods': [
+        {'period': '2026-W52', 'detected': 1, 'attended': 2, 'comments': 0, 'statuses': {'Assigned': 7}, 'analysed': 3, 'requeued': 0,
+         'closed': 0, 'reopened': 0, 'queued_backlog': 4, 'tracked_backlog': 5, 'avg_days_to_analyse': None}]}
+    details, moves, _activity = export.detail_tables(progress)
+    assert all('Assigned' not in column for column in details[1]) and len(details[1]) == len(details[2][0])
+    assert moves == ('Moves to Each Status per Week', ['Period', 'Assigned'], [['2026-W52', '7']])
     # Nor list the values no call has unless Show Values without Calls (unchecked) is checked (ticket #320).
     assert '<input type="checkbox" id="nq-life-show-unused"> Show Values without Calls</label>' in page
     assert "const base = phase.drill || showEmpty ? queued : items.reduce((sum, item) => sum + item.count, 0);" in script

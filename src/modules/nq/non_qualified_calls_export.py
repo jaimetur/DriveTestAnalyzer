@@ -163,14 +163,19 @@ def progress_summary_table(summary: dict[str, Any]) -> tuple[list[str], list[lis
 
 
 def timeline_table(progress: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
-    statuses = progress['statuses']
-    columns = ['Period', 'Detected', 'Attended', 'Comments', *[f'→ {status}' for status in statuses],
-               'Analysed', 'Back to analysis', 'Closed', 'Reopened', 'Queue backlog', 'Tracked backlog', 'Avg days to analyse']
+    columns = ['Period', 'Detected', 'Attended', 'Comments', 'Analysed', 'Back to analysis', 'Closed', 'Reopened', 'Queue backlog',
+               'Tracked backlog', 'Avg days to analyse']
     rows = [[period['period'], str(period['detected']), str(period['attended']), str(period['comments']),
-             *[str(period['statuses'].get(status, 0)) for status in statuses],
              str(period['analysed']), str(period['requeued']), str(period['closed']), str(period['reopened']), str(period.get('queued_backlog', 0)), str(period.get('tracked_backlog', 0)), _days(period['avg_days_to_analyse'])]
             for period in progress['periods']]
     return columns, rows
+
+
+def status_moves_table(progress: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
+    """How many calls moved to each status in each period."""
+    statuses = progress['statuses']
+    return ['Period', *statuses], [[period['period'], *[str(period['statuses'].get(status, 0)) for status in statuses]]
+                                   for period in progress['periods']]
 
 
 def workload_table(title: str, rows: list[dict[str, Any]]) -> tuple[list[str], list[list[str]]]:
@@ -189,7 +194,8 @@ def report_tables(summary: dict[str, Any], breakdowns: list[dict[str, Any]], pro
     tables = [('Executive Summary', *summary_table(summary))]
     tables += [(breakdown['label'], *breakdown_table(breakdown, summary['total'])) for breakdown in breakdowns]
     tables.append(('Progress Status', *progress_summary_table(progress['summary'])))
-    tables.append((f"Progress per {GRANULARITY_LABELS.get(progress['granularity'], 'Week')}", *timeline_table(progress)))
+    label = GRANULARITY_LABELS.get(progress['granularity'], 'Week')
+    tables += [(f'Progress per {label}', *timeline_table(progress)), (f'Moves to Each Status per {label}', *status_moves_table(progress))]
     tables.append(('Age of Open Calls', ['Age since the call', 'Open calls'], [[item['value'], str(item['count'])] for item in progress['aging']]))
     tables.append(('Team Workload', *workload_table('Team', progress['teams'])))
     tables.append(('Analyst Workload', *workload_table('Analyst', progress['analysts'])))
@@ -600,9 +606,10 @@ def root_cause_table_panels(stats: dict[str, Any]) -> list[tuple[str, Any]]:
 
 
 def detail_tables(progress: dict[str, Any]) -> list[tuple[str, list[str], list[list[str]]]]:
-    """The figures the panels summarise: every period of the timeline and the activity of each user."""
+    """The figures the panels summarise: every period of the timeline, its moves to each status and the activity of each user."""
     label = GRANULARITY_LABELS.get(progress['granularity'], 'Week')
-    return [(f'Details per {label}', *timeline_table(progress)), ('User Activity', *activity_table(progress['activity']))]
+    return [(f'Details per {label}', *timeline_table(progress)), (f'Moves to Each Status per {label}', *status_moves_table(progress)),
+            ('User Activity', *activity_table(progress['activity']))]
 
 
 def export_powerpoint(destination: Path, lines: list[str], summary: dict[str, Any], breakdowns: list[dict[str, Any]],

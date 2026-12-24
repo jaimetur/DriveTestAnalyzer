@@ -2655,9 +2655,8 @@
     card.append(svg, legend);
     return card;
   };
-  // ``main``: the columns a phone keeps; the other figures of a row go in a line below them (``line`` writes it), without the
-  // empty ones and the zeros.
-  const statsTable = (table, columns, rows, {drillRow = null, main = null, line = (figures) => figures.map(([column, value]) => `${column}: ${value}`).join(' · ')} = {}) => {
+  // ``main``: the columns a phone keeps; the other figures of a row go in a line below them, without the empty ones and the zeros.
+  const statsTable = (table, columns, rows, {drillRow = null, main = null} = {}) => {
     const phoneClass = (index) => (main && !main.includes(index) ? 'nq-desktop-cell' : '');
     const head = node('thead');
     const headRow = node('tr');
@@ -2667,8 +2666,8 @@
     rows.forEach((values, rowIndex) => {
       const row = node('tr');
       values.forEach((value, index) => row.append(node('td', value, `${index ? 'nq-number' : ''} ${phoneClass(index)}`.trim())));
-      const more = values.flatMap((value, index) => (phoneClass(index) && !['0', '—'].includes(value) ? [[columns[index], value]] : []));
-      if (more.length) row.append(node('td', line(more), 'nq-phone-line'));
+      const more = values.flatMap((value, index) => (phoneClass(index) && !['0', '—'].includes(value) ? [`${columns[index]}: ${value}`] : []));
+      if (more.length) row.append(node('td', more.join(' · '), 'nq-phone-line'));
       const pairs = drillRow?.(rowIndex);
       if (pairs) {
         row.classList.add('nq-drill-row');
@@ -2817,15 +2816,16 @@
     $('nq-timeline-title').textContent = `Progress per ${label}`;
     timelineChart(progress.periods);
     const periods = [...progress.periods].reverse();
-    statsTable($('nq-timeline-table'), [label, 'Detected', 'Attended', 'Comments', ...progress.statuses.map((status) => `→ ${status}`),
-      'Analysed', 'Back to Analysis', 'Closed', 'Reopened', 'Queue Backlog', 'Tracked Backlog', 'Avg Days to Analyse'],
+    const periodRows = {drillRow: (index) => [['period', `${progress.granularity}:${periods[index].period}`]]};
+    statsTable($('nq-timeline-table'), [label, 'Detected', 'Attended', 'Comments', 'Analysed', 'Back to Analysis', 'Closed', 'Reopened',
+      'Queue Backlog', 'Tracked Backlog', 'Avg Days to Analyse'],
     periods.map((period) => [period.period, number(period.detected), number(period.attended), number(period.comments),
-      ...progress.statuses.map((status) => number(period.statuses[status] || 0)), number(period.analysed), number(period.requeued), number(period.closed), number(period.reopened),
-      number(period.queued_backlog || 0), number(period.tracked_backlog || 0), period.avg_days_to_analyse === null ? '—' : period.avg_days_to_analyse.toFixed(1)]),
-    {drillRow: (index) => [['period', `${progress.granularity}:${periods[index].period}`]],
-      // A phone has every figure in a column of its own, their titles upright, and the moves to each status in the line below.
-      main: [0, 1, 2, 3, ...[4, 5, 6, 7, 8, 9, 10].map((index) => index + progress.statuses.length)],
-      line: (moves) => `Moved to: ${moves.map(([status, value]) => `${status.replace('→ ', '')} ${value}`).join(' · ')}`});
+      number(period.analysed), number(period.requeued), number(period.closed), number(period.reopened), number(period.queued_backlog || 0),
+      number(period.tracked_backlog || 0), period.avg_days_to_analyse === null ? '—' : period.avg_days_to_analyse.toFixed(1)]), periodRows);
+    // How many calls moved to each status in each period, in a table of their own.
+    $('nq-status-moves-title').textContent = `Moves to Each Status per ${label}`;
+    statsTable($('nq-status-moves'), [label, ...progress.statuses],
+      periods.map((period) => [period.period, ...progress.statuses.map((status) => number(period.statuses[status] || 0))]), periodRows);
     const agingTotal = progress.aging.reduce((sum, item) => sum + item.count, 0);
     const maxAge = Math.max(1, ...progress.aging.map((item) => item.count));
     $('nq-aging').replaceChildren(...progress.aging.map((item) => {

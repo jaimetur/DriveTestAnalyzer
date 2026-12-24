@@ -636,7 +636,7 @@ body:has(.nq-drawer.is-open) { overflow: hidden; }
 .non-qualified-calls .nq-static-bar { cursor: default; grid-template-columns: minmax(0, 7.5rem) minmax(0, 1fr) auto; }
 #nq-timeline-table { min-width: 720px; }
 /* Each period whole (2026-10, 2026-W42), never split at its hyphen. */
-#nq-timeline-table td:first-child { white-space: nowrap; }
+:is(#nq-timeline-table, #nq-status-moves) td:first-child { white-space: nowrap; }
 
 /* Progress View chart tooltips. */
 .nq-chart-tooltip { position: fixed; z-index: 1000; display: grid; gap: .35rem; min-width: 10rem; max-width: 18rem; padding: .55rem .7rem; border: 1px solid rgba(125, 18, 56, .2); border-radius: 10px; background: #fff; color: #2d1520; font-size: .8rem; box-shadow: 0 10px 24px rgba(60, 4, 24, .18); pointer-events: none; }
@@ -1618,23 +1618,24 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
   #nq-activity th:nth-child(3) { width: 3.8rem; }
   #nq-activity th:last-child { width: 2.8rem; }
   /* The other tables of Progress and Lifecycle whole too (a long list of days or calls keeps its own scroll). */
-  .nq-progress-section .nq-table-wrap:has(> :is(#nq-timeline-table, #nq-life-times, #nq-life-moves, #nq-life-stalled)):not(:has(tbody tr:nth-child(21))) { max-height: none; }
-  .nq-progress-section .nq-table-wrap:has(> :is(#nq-timeline-table, #nq-life-stalled)) { overflow-x: hidden; }
-  :is(#nq-timeline-table, #nq-life-stalled) { display: block; min-width: 0; }
-  :is(#nq-timeline-table, #nq-life-stalled) :is(thead, tbody) { display: block; }
-  :is(#nq-timeline-table, #nq-life-stalled) tr { display: grid; grid-template-columns: 4rem 1.5fr 1.5fr 1.3fr 1.4fr 1.3fr 1.25fr 1.25fr 1.6fr 1.6fr 1.75fr; align-items: center; border-bottom: 1px solid var(--nq-border); }
-  :is(#nq-timeline-table, #nq-life-stalled) thead tr { background: #f6dbe4; }
+  .nq-progress-section .nq-table-wrap:has(> :is(#nq-timeline-table, #nq-status-moves, #nq-life-times, #nq-life-moves, #nq-life-stalled)):not(:has(tbody tr:nth-child(21))) { max-height: none; }
+  .nq-progress-section .nq-table-wrap:has(> :is(#nq-timeline-table, #nq-status-moves, #nq-life-stalled)) { overflow-x: hidden; }
+  :is(#nq-timeline-table, #nq-status-moves, #nq-life-stalled) { display: block; min-width: 0; }
+  :is(#nq-timeline-table, #nq-status-moves, #nq-life-stalled) :is(thead, tbody) { display: block; }
+  :is(#nq-timeline-table, #nq-status-moves, #nq-life-stalled) tr { display: grid; grid-template-columns: 4rem 1.5fr 1.5fr 1.3fr 1.4fr 1.3fr 1.25fr 1.25fr 1.6fr 1.6fr 1.75fr; align-items: center; border-bottom: 1px solid var(--nq-border); }
+  :is(#nq-timeline-table, #nq-status-moves, #nq-life-stalled) thead tr { background: #f6dbe4; }
+  #nq-status-moves tr { grid-template-columns: 4rem; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
   #nq-life-stalled tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 3.9rem; }
-  :is(#nq-timeline-table, #nq-life-stalled) :is(th, td) { padding: .35rem .3rem; border: 0; font-size: .76rem; line-height: 1.2; }
-  :is(#nq-timeline-table, #nq-life-stalled) th { font-size: .68rem; letter-spacing: 0; text-transform: none; }
-  :is(#nq-timeline-table, #nq-life-stalled) :is(th, td):first-child { position: static; box-shadow: none; background: none; }
+  :is(#nq-timeline-table, #nq-status-moves, #nq-life-stalled) :is(th, td) { padding: .35rem .3rem; border: 0; font-size: .76rem; line-height: 1.2; }
+  :is(#nq-timeline-table, #nq-status-moves, #nq-life-stalled) th { font-size: .68rem; letter-spacing: 0; text-transform: none; }
+  :is(#nq-timeline-table, #nq-status-moves, #nq-life-stalled) :is(th, td):first-child { position: static; box-shadow: none; background: none; }
   #nq-life-stalled th:nth-child(5) { text-align: right; }
-  #nq-timeline-table thead tr { align-items: end; }
-  #nq-timeline-table :is(th, td):first-child { padding-right: 0; font-size: .7rem; }
-  #nq-timeline-table th:not(:first-child) { justify-self: center; padding: .3rem 0; writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
-  #nq-timeline-table td.nq-number { padding-inline: 0; font-size: .7rem; text-align: center; }
-  :is(#nq-timeline-table, #nq-life-stalled) .nq-desktop-cell { display: none; }
-  :is(#nq-timeline-table, #nq-life-stalled) .nq-empty { grid-column: 1 / -1; }
+  :is(#nq-timeline-table, #nq-status-moves) thead tr { align-items: end; }
+  :is(#nq-timeline-table, #nq-status-moves) :is(th, td):first-child { padding-right: 0; font-size: .7rem; }
+  :is(#nq-timeline-table, #nq-status-moves) th:not(:first-child) { justify-self: center; padding: .3rem 0; writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
+  :is(#nq-timeline-table, #nq-status-moves) td.nq-number { padding-inline: 0; font-size: .7rem; text-align: center; }
+  :is(#nq-timeline-table, #nq-status-moves, #nq-life-stalled) .nq-desktop-cell { display: none; }
+  :is(#nq-timeline-table, #nq-status-moves, #nq-life-stalled) .nq-empty { grid-column: 1 / -1; }
   .nq-stats-table .nq-phone-line { display: block; grid-column: 1 / -1; padding-top: 0; color: var(--nq-muted, #7b6670); font-size: .7rem; text-align: left; }
   .nq-stats-table :is(th, td):first-child, .nq-rate-table :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: #fff; box-shadow: 1px 0 0 var(--nq-border); }
   .nq-stats-table thead th:first-child { z-index: 2; background: #f6dbe4; }
