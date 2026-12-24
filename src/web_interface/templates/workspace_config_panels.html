@@ -553,12 +553,15 @@
 
   <details id="assistant-glossary" class="panel collapsible-panel assistant-glossary-panel" open data-panel-state-key="workspace-config:assistant-glossary">
     <summary class="collapsible-summary">
-      <div><p class="eyebrow">AI Assistant</p><h2>AI Assistant Glossary</h2></div>
+      <div><p class="eyebrow">AI Assistant</p><h2>AI Assistant Glossary{% if active_workspace %} <button type="button" class="panel-info-button" data-panel-info="assistant-glossary-about" aria-expanded="false" aria-controls="assistant-glossary-about" aria-label="About AI Assistant Glossary" title="Show what this panel does">i</button>{% endif %}</h2></div>
       <span class="collapse-chip">Collapse</span>
     </summary>
     <div class="collapsible-panel-body">
       {% if active_workspace %}
+      <div class="panel-info" id="assistant-glossary-about" hidden>
       <p class="lede">What the AI Assistant needs to know about <strong>"{{ active_workspace.name }}"</strong> that its data does not tell: what a Region, a label or a word of your team means (for example "Vendor A: the Region of the tests whose network Ericsson operates"). Every question of this workspace takes these terms; the names they hold are sent as codes, like every other name. The Operator Maps, Campaign Maps and methodologies are read from the workspace and need no entry.</p>
+      <p class="form-note">The glossary travels with Admin → Import / Export and Transfers (AI Assistant Glossary of the workspace) and with backups; suggestions not accepted stay here.</p>
+      </div>
       {% if assistant_glossary_notice %}<div class="alert alert-success">{{ assistant_glossary_notice }}</div>{% endif %}
       {% if assistant_glossary_error %}<div class="alert alert-error">{{ assistant_glossary_error }}</div>{% endif %}
       {% if assistant_glossary_suggestions %}
@@ -601,7 +604,6 @@
         <label>Meaning<textarea name="meaning" rows="2" maxlength="2000" required placeholder="The Region of the tests whose network Ericsson operates (the performance owner)."></textarea></label>
         <button type="submit">Add Term</button>
       </form>
-      <p class="form-note">The glossary travels with Admin → Import / Export and Transfers (AI Assistant Glossary of the workspace) and with backups; suggestions not accepted stay here.</p>
       {% else %}<p class="form-note">Open a workspace before editing the AI Assistant Glossary.</p>{% endif %}
     </div>
   </details>
@@ -612,11 +614,12 @@
     <summary class="collapsible-summary">
         <div>
           <p class="eyebrow">External Databases</p>
-          <h2>Smart Orchestrator</h2>
+          <h2>Smart Orchestrator <button type="button" class="panel-info-button" data-panel-info="smart-orchestrator-about" aria-expanded="false" aria-controls="smart-orchestrator-about" aria-label="About Smart Orchestrator" title="Show what this panel does">i</button></h2>
         </div>
         <span class="pill">{% if so_count %}{{ so_count }} connection{{ '' if so_count == 1 else 's' }}{% else %}Not configured{% endif %}</span>
       <span class="collapse-chip">Collapse</span>
     </summary>
+    <div class="panel-info" id="smart-orchestrator-about" hidden>
     <ul class="table-help so-help">
       <li><strong>What for:</strong> the tool reads the radio logs of Smart Orchestrator from its SQL Server database (read only, nothing is written there).</li>
       <li><strong>Per workspace:</strong> the connections of this workspace only (each market has its own Smart Orchestrator databases); only admins and super-admins see this card.</li>
@@ -624,6 +627,7 @@
       <li><strong>Password:</strong> stored encrypted with a key of this server and never shown. Workspace exports and backups carry it encrypted without the key: restored on another server, enter it again.</li>
       <li><strong>Test Connection:</strong> checks the values of the form, saved or not, step by step (host name, network, encryption, sign-in, database and read access) and says what to change when a step fails. See <a href="/documents/view/help/workspace-config.md#smart-orchestrator">Smart Orchestrator</a> in the Help.</li>
     </ul>
+    </div>
     {% if so_notice %}<p class="notice success-notice">{{ so_notice }}</p>{% endif %}
     {% if so_error %}<p class="alert" role="alert">{{ so_error }}</p>{% endif %}
     {% for profile in smart_orchestrator_profiles + [None] %}

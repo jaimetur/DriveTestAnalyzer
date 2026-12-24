@@ -376,7 +376,7 @@ The **Scoring Export Panels** panel, after Node Lists, lists every panel of the 
 
 ### AI Assistant Glossary
 
-The **AI Assistant Glossary** panel, the last of the page, holds what the [AI Assistant](assistant.md) needs to know about the workspace that its data does not tell: what a Region, a label or a word of the team means (for example *Vendor A: the Region of the tests whose network Ericsson operates*). Every question of the workspace takes its terms, the names they hold sent as codes like every other name; the Operator Maps, Campaign Maps and methodologies are read from the workspace and need no entry.
+The **AI Assistant Glossary** panel, the last of the page, holds what the [AI Assistant](assistant.md) needs to know about the workspace that its data does not tell: what a Region, a label or a word of the team means (for example *Vendor A: the Region of the tests whose network Ericsson operates*). Every question of the workspace takes its terms, the names they hold sent as codes like every other name; the Operator Maps, Campaign Maps and methodologies are read from the workspace and need no entry. The **i** beside the title of the panel unfolds what it is for.
 
 - **Suggestions from the chat** lists the terms users suggest below the assistant's answers, with who suggested them and when: **Accept** adds one as it is or corrected, **Dismiss** removes it.
 - **Terms** lists the glossary, each with its meaning and who changed it last and when: **Save** keeps a change and **×** deletes the term once you confirm.
@@ -399,7 +399,7 @@ CDR catalogue caches keep the `Operator_Vendor`, `Vendor`, `Region`, `Cluster`, 
 
 ## Smart Orchestrator
 
-**Workspace Config → Smart Orchestrator** (admins and super-admins only; other roles do not see it) keeps the connections of the workspace to the SQL Server database of Smart Orchestrator, from which it reads the radio logs of the drive tests (read only: nothing is written there) when [Enrich with Smart Orchestrator](workspace-management.md#smart-orchestrator-logs) makes the Smart Orchestrator Logs of the Data CDRs. Each workspace has its own connections, as each market has its own Smart Orchestrator databases; the connections kept for the whole server by earlier builds went once to the workspaces that had Smart Orchestrator datasets.
+**Workspace Config → Smart Orchestrator** (admins and super-admins only; other roles do not see it) keeps the connections of the workspace to the SQL Server database of Smart Orchestrator, from which it reads the radio logs of the drive tests (read only: nothing is written there) when [Enrich with Smart Orchestrator](workspace-management.md#smart-orchestrator-logs) makes the Smart Orchestrator Logs of the Data CDRs. Each workspace has its own connections, as each market has its own Smart Orchestrator databases; the connections kept for the whole server by earlier builds went once to the workspaces that had Smart Orchestrator datasets. The **i** beside its title unfolds this explanation in the panel.
 
 - **One connection per database:** each campaign has its own database (for example `VFUK_DB_5`). Add a connection per database you use; the **Default** one is used unless another is chosen.
 - **Connection Name:** how the tool lists it, for example `VF3 UK · VFUK_DB_5`.
