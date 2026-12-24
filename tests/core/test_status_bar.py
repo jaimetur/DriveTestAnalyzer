@@ -86,6 +86,8 @@ def test_the_page_tells_the_bar_how_many_tasks_run_and_wait():
     assert "new CustomEvent('dta:background-tasks'" in app_script
     assert "document.addEventListener('dta:background-tasks'" in status_script
     assert "'/api/server-status'" in status_script
+    # The panel and Last 24 Hours close by dragging them down, with the same gesture.
+    assert status_script.count('closeByDragging(') == 2 and "closeByDragging(dialog, {handle: 'header'" in status_script
     # A module opened from the bar of the modules of a phone shows at once that it opens.
     app_css = (ROOT / 'src/web_interface/static/css/core/app.css').read_text(encoding='utf-8')
     assert "link.classList.add('is-opening');" in app_script and "document.documentElement.classList.add('is-navigating');" in app_script
@@ -193,21 +195,22 @@ def test_administrators_open_the_last_24_hours_from_the_panel(client):
 
 
 def test_administrators_see_the_response_times_in_the_bar(client, monkeypatch):
-    from src.modules.core import alarms, request_metrics
+    import time
+    from src.modules.core import alarms, user_actions
     login(client)
     page = client.get('/workspace').text
     bar = page[page.index('class="status-bar has-times"'):page.index('class="status-bar-item status-bar-tasks"')]
     # One gauge, that of the Interactions, as those of the other figures.
     assert bar.count('data-status-time-level') == 1 and bar.count('class="status-bar-gauge"') == bar.count('data-status-gauge') + 1
     # The same figures and levels as the cards of the panel: the worst of the p95 and the p99.
-    request_metrics.reset()
+    user_actions.reset()
+    monkeypatch.setattr(shared_cache, 'configured', lambda: False)
     monkeypatch.setattr(shared_cache, 'available', lambda: False)
-    for _ in range(98):
-        request_metrics.record('GET', '/workspace', 200, 0.3)
-    for _ in range(2):
-        request_metrics.record('GET', '/workspace', 200, 20)
-    request_metrics.record('POST', '/api/scoring/calculate', 200, 100)
+    ended = [[time.time(), 'interactive', milliseconds, 'GET /workspace'] for milliseconds in [300] * 98 + [20000] * 2]
+    user_actions._local_recent[:] = [*ended, [time.time(), 'analytical', 100000, 'POST /api/scoring/calculate'], [time.time(), 'visits', 90, 'GET /']]
     answer = client.get('/api/server-status?requests=1').json()
+    user_actions.reset()
+    assert (answer['requests']['actions'], answer['requests']['visits']) == (101, 1)
     for kind, card in answer['requests']['types'].items():
         shown = answer['times'][kind]
         levels = [goal['level'] for goal in card['goals']]

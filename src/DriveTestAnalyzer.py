@@ -17976,7 +17976,7 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
             figures['times'] = alarms.bar_times(repository)
         except Exception:  # noqa: BLE001 - shown without them
             figures['times'] = {}
-    # (With the panel open, how long the requests of the last 15 minutes took, phase 7 of ticket #244.)
+    # (With the panel open, how long the actions of the last 15 minutes took, phase 7 of ticket #244.)
     if request.query_params.get('requests') == '1':
         try:
             labels = load_module_labels(repository)
@@ -17984,10 +17984,12 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
             labels = None
         from src.modules.core import alarms
         config = alarms.policy(repository)
-        # (Each type of request, interactions, calculations and heavy work, against its own goals.)
-        figures['requests'] = request_metrics.summary(15, slowest=3, describe=lambda route: request_name(route, labels), overrides=config['overrides'],
-                                                      type_goals={group: alarms.goals_ms(config, group) for group in alarms.GROUPS})
-        figures['requests'].pop('groups')
+        # (Each type of action, interactions, calculations and heavy work, against its own goals.)
+        # (The times are those of the actions of the users, as in Last 24 Hours; the requests, their errors and the jobs.)
+        figures['requests'] = request_metrics.summary(15, slowest=3, describe=lambda route: request_name(route, labels))
+        actions = user_actions.recent(15, describe=lambda route: request_name(route, labels),
+                                      goals={group: alarms.goals_ms(config, group) for group in alarms.GROUPS})
+        figures['requests'].update(types=actions['types'], actions=actions['count'], visits=actions['visits'])
         for group, stats in figures['requests']['types'].items():
             stats['goals'] = alarms.goals(stats, config, group)
         # How much the caches saved in the last 15 minutes, and what Redis holds (phase 6 of ticket #244).

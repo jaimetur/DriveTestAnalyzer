@@ -7,8 +7,8 @@ see app.js); those that cannot say it (a page, an image, a form, a file) are tol
 Each process notes its requests and adds them to Redis every few seconds; once a minute the process that checks the
 alarms (``collect``) puts together those of the same action and, when nothing of it is left to end, counts it once: of
 the type of its heaviest part, with the time from its first request until its last answer or the end of its jobs. The
-sample of that minute keeps it by the hour it ended. The requests are still measured apart (request_metrics): the alarms
-judge them. Only what a page asks by itself is of no action; of who has not signed in, only the pages opened count.
+sample of that minute keeps it by the hour it ended, and those of the last minutes are kept one by one for the status
+panel (``recent``). The requests are still measured apart (request_metrics): the alarms judge them. Only what a page asks by itself is of no action; of who has not signed in, only the pages opened count.
 """
 from __future__ import annotations
 
@@ -42,9 +42,11 @@ REQUEST_SECONDS = 900.0
 # A job lost (cancelled in the queue, or a server restarted) does not keep its action waiting forever.
 JOB_WAIT_SECONDS = 6 * 3600.0
 TYPES = ('interactive', 'analytical', 'heavy')
-NOTES_KEY, STATE_KEY = 'user-actions-notes', 'user-actions-open'
+NOTES_KEY, STATE_KEY, RECENT_KEY = 'user-actions-notes', 'user-actions-open', 'user-actions-recent'
 KEEP_SECONDS = 24 * 3600
 MOST_NOTES = 200_000
+# The actions ended lately, for the status panel: at most these, for this long.
+MOST_RECENT, RECENT_SECONDS = 20_000, 3600
 
 _guard = threading.Lock()
 _pending: list[dict[str, Any]] = []
@@ -52,6 +54,7 @@ _running: dict[str, tuple[int, float]] = {}
 # (Without Redis, what this process keeps between two checks.)
 _local_notes: list[dict[str, Any]] = []
 _local_state: list[dict[str, Any]] = []
+_local_recent: list[list[Any]] = []
 _KEY = re.compile(r'([a-z0-9]{8,32})\.(\d{1,9})')
 _PARTS = ('image/', 'font/', 'text/css', 'text/javascript', 'application/javascript', 'video/', 'audio/')
 
@@ -151,6 +154,9 @@ def collect(overrides: str = '', now: float | None = None) -> dict[str, dict[str
             notes = list(_local_notes)
             _local_notes.clear()
         ended, _local_state[:] = settle(_local_state, notes, now)
+        with _guard:
+            _local_recent.extend(outcomes(ended, overrides))
+            del _local_recent[:-MOST_RECENT]
         return tally(ended, overrides)
     if not shared_cache.available():
         return None
@@ -162,6 +168,11 @@ def collect(overrides: str = '', now: float | None = None) -> dict[str, dict[str
         pipe = client.pipeline(transaction=True)
         pipe.ltrim(notes_key, len(raw), -1)
         pipe.set(state_key, json.dumps(left, separators=(',', ':')), ex=KEEP_SECONDS)
+        if found := outcomes(ended, overrides):
+            recent_key = shared_cache.KEY_PREFIX + RECENT_KEY
+            pipe.rpush(recent_key, *[json.dumps(item, separators=(',', ':')) for item in found])
+            pipe.ltrim(recent_key, -MOST_RECENT, -1)
+            pipe.expire(recent_key, RECENT_SECONDS)
         pipe.execute()
         return tally(ended, overrides)
     except Exception:  # noqa: BLE001 - the figures without them
@@ -220,7 +231,7 @@ def settle(state: Iterable[dict[str, Any]], notes: Iterable[dict[str, Any]], now
             else:
                 action = latest(note, PAUSE_SECONDS if how == 'file' else SAME_SECONDS)
             if action is None:
-                action = {'keys': [], 'u': note['u'], 'a': note['a'], 's': note['s'], 'e': note['e'], 'spans': [], 'routes': [],
+                action = {'keys': [], 'u': note['u'], 'a': note['a'], 's': note['s'], 'e': note['e'], 'spans': [], 'routes': [], 'took': {}, 'page': '',
                           'in': 0, 'p': 0, 'c': 0, 'n': 0, 'jobs': 0, 'waited': 0.0, 'done': 0.0, 'seen': note['e']}
                 actions.append(action)
             action['keys'].append(note['k'])
@@ -229,6 +240,11 @@ def settle(state: Iterable[dict[str, Any]], notes: Iterable[dict[str, Any]], now
                       p=max(action['p'], note['p']), e=max(action['e'], note['e']), seen=max(action['seen'], note['e']))
         action['in'] = max(action['in'], note['in'])
         action['routes'] = sorted({*action['routes'], note['r']})
+        # (What it is named by: the page it opened, or what took longest. An action begun by the version before has neither.)
+        took = action.setdefault('took', {})
+        took[note['r']] = max(took.get(note['r'], 0), round(note['e'] - note['s'], 3))
+        if note['p']:
+            action['page'] = note['r']
         spans: list[list[float]] = []
         for start, stop in sorted([*action['spans'], [note['s'], note['e']]]):
             if spans and start - spans[-1][1] <= PAUSE_SECONDS:
@@ -252,6 +268,70 @@ def _seconds(action: dict[str, Any]) -> float:
 
 def _new_hour() -> dict[str, Any]:
     return {'visits': 0, **{name: {'count': 0, 'times': {}, 'max_ms': 0} for name in TYPES}}
+
+
+def outcomes(actions: Iterable[dict[str, Any]], overrides: str = '') -> list[list[Any]]:
+    """Of each action that counts: when it ended, its type ('visits' for a page opened without signing in), its milliseconds
+    and the route it is named by (the job it launched, the page it opened, or its request that took longest)."""
+    found = []
+    for action in actions:
+        if not action['in'] and not action['p']:
+            continue
+        kinds = {route: request_metrics.category(route, overrides) for route in action['routes']}
+        kind = next(name for name in reversed(TYPES) if name in kinds.values())
+        its = [route for route in action['routes'] if kinds[route] == kind]
+        jobs = [route for route in its if route.startswith(request_metrics.JOB + ' ')]
+        took = action.get('took') or {}
+        route = jobs[0] if jobs else action['page'] if action.get('page') in its else max(its, key=lambda name: took.get(name, 0))
+        found.append([round(max(action['spans'][0][1], action['done']), 3), kind if action['in'] else 'visits',
+                      round(max(0.0, _seconds(action) * 1000)), route])
+    return found
+
+
+def recent(minutes: int = 15, *, goals: dict[str, tuple[int, ...]] | None = None, slowest: int = 3,
+           describe: Any = None, now: float | None = None) -> dict[str, Any]:
+    """The actions ended in the last ``minutes``, for the status panel and bar: how many (``count``), the pages opened without
+    signing in (``visits``) and, of each type, how many, their p95 and p99, the share within its ``goals`` (milliseconds),
+    minute by minute, and what took longest on average. An action is here once it is counted, a minute or two after it ends."""
+    from src.modules.core import shared_cache
+    now = time.time() if now is None else now
+    kept: list[list[Any]] = []
+    if not shared_cache.configured():
+        with _guard:
+            kept = list(_local_recent)
+    elif shared_cache.available():
+        try:
+            kept = [json.loads(item) for item in shared_cache.client().lrange(shared_cache.KEY_PREFIX + RECENT_KEY, 0, -1)]
+        except Exception:  # noqa: BLE001 - shown without them
+            shared_cache._failed()  # noqa: SLF001
+    last = int(now // 60)
+    kept = [item for item in kept if last - minutes < item[0] // 60 <= last]
+
+    def row(items: list[list[Any]]) -> dict[str, Any]:
+        found: dict[str, Any] = {'count': len(items), 'times': {}, 'max_ms': max((item[2] for item in items), default=0)}
+        for item in items:
+            bound = request_metrics.bucket_bound(item[2])
+            found['times'][bound] = found['times'].get(bound, 0) + 1
+        return found
+
+    def shown(items: list[list[Any]]) -> dict[str, Any]:
+        its = times(row(items))
+        return {'count': len(items), 'p95_ms': its['p95'], 'p99_ms': its['p99']}
+
+    types = {}
+    for kind in TYPES:
+        its = [item for item in kept if item[1] == kind]
+        named: dict[str, list[int]] = {}
+        for item in its:
+            named.setdefault(item[3], []).append(item[2])
+        names = [{'route': route, 'label': request_metrics._described(describe, route), 'count': len(found),  # noqa: SLF001
+                  'mean_ms': round(sum(found) / len(found))} for route, found in named.items()]
+        types[kind] = {**shown(its), 'within': {str(goal): 100 * sum(item[2] <= goal for item in its) / len(its) if its else None
+                                                for goal in (goals or {}).get(kind, ())},
+                       'timeline': [{'at': minute * 60, **shown([item for item in its if item[0] // 60 == minute])}
+                                    for minute in range(last - minutes + 1, last + 1)],
+                       'slowest': sorted(names, key=lambda item: (item['mean_ms'], item['count']), reverse=True)[:slowest]}
+    return {'count': sum(item['count'] for item in types.values()), 'visits': sum(item[1] == 'visits' for item in kept), 'types': types}
 
 
 def tally(actions: Iterable[dict[str, Any]], overrides: str = '') -> dict[str, dict[str, Any]]:
@@ -305,3 +385,4 @@ def reset() -> None:
         _running.clear()
         _local_notes.clear()
         _local_state.clear()
+        _local_recent.clear()

@@ -129,6 +129,7 @@
       dialog.querySelector('header button').addEventListener('click', () => dialog.close());
       dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
       dialog.addEventListener('close', () => dialog.remove());
+      closeByDragging(dialog, {handle: 'header', scroller: dialog.querySelector('.server-hours-body'), close: () => dialog.close()});
       open(false);
       document.body.append(dialog);
       dialog.showModal();
@@ -141,48 +142,52 @@
   const hoursButton = panel.querySelector('[data-status-hours-open]');
   const openHoursFromPanel = () => openHours(() => { hoursButton.textContent = 'Could not be read. Try again'; });
   hoursButton?.addEventListener('click', openHoursFromPanel);
-  // Dragged down from its grip or its header, or from its content scrolled to the top, the sheet follows the finger and
-  // closes when let go far or fast enough; otherwise it goes back.
-  let drag = null;
-  panel.addEventListener('touchstart', (event) => {
-    if (!sheet.matches || event.touches.length !== 1) { drag = null; return; }
-    const target = event.target instanceof Element ? event.target : null;
-    drag = {y: event.touches[0].clientY, at: performance.now(), dy: 0, speed: 0, moving: false,
-            fromTop: Boolean(target?.closest('.status-panel-grip, .status-panel-header'))};
-  }, {passive: true});
-  panel.addEventListener('touchmove', (event) => {
-    if (!drag) return;
-    const dy = event.touches[0].clientY - drag.y;
-    if (!drag.moving) {
-      if (Math.abs(dy) < 6) return;
-      if (dy < 0 || !(drag.fromTop || panel.scrollTop <= 0)) { drag = null; return; }
-      drag.moving = true;
-      panel.style.transition = 'none';
-    }
-    event.preventDefault();
-    const now = performance.now();
-    drag.speed = (Math.max(0, dy) - drag.dy) / Math.max(1, now - drag.at);
-    drag.at = now;
-    drag.dy = Math.max(0, dy);
-    panel.style.transform = `translateY(${drag.dy}px)`;
-  }, {passive: false});
-  const letGo = () => {
-    const ended = drag;
-    drag = null;
-    if (!ended?.moving) return;
-    panel.style.transition = 'transform .18s ease';
-    // (A finger held still before letting go is no flick.)
-    const speed = performance.now() - ended.at > 120 ? 0 : ended.speed;
-    if (ended.dy > Math.min(120, panel.offsetHeight * 0.25) || speed > 0.5) {
-      panel.style.transform = `translateY(${panel.offsetHeight}px)`;
-      window.setTimeout(() => { open(false); panel.style.transform = ''; panel.style.transition = ''; }, 180);
-    } else {
-      panel.style.transform = '';
-      window.setTimeout(() => { panel.style.transition = ''; }, 200);
-    }
+  // Dragged down from its grip or its header (``handle``), or from its content (``scroller``) scrolled to the top, a sheet
+  // follows the finger and closes when let go far or fast enough; otherwise it goes back. Dragged to a side, its content scrolls.
+  const closeByDragging = (element, {handle, scroller, enabled = () => true, close}) => {
+    let drag = null;
+    element.addEventListener('touchstart', (event) => {
+      if (!enabled() || event.touches.length !== 1) { drag = null; return; }
+      const target = event.target instanceof Element ? event.target : null;
+      drag = {x: event.touches[0].clientX, y: event.touches[0].clientY, at: performance.now(), dy: 0, speed: 0, moving: false,
+              fromTop: Boolean(target?.closest(handle))};
+    }, {passive: true});
+    element.addEventListener('touchmove', (event) => {
+      if (!drag) return;
+      const dy = event.touches[0].clientY - drag.y;
+      if (!drag.moving) {
+        const dx = Math.abs(event.touches[0].clientX - drag.x);
+        if (Math.max(dx, Math.abs(dy)) < 6) return;
+        if (dy < dx || !(drag.fromTop || scroller.scrollTop <= 0)) { drag = null; return; }
+        drag.moving = true;
+        element.style.transition = 'none';
+      }
+      event.preventDefault();
+      const now = performance.now();
+      drag.speed = (Math.max(0, dy) - drag.dy) / Math.max(1, now - drag.at);
+      drag.at = now;
+      drag.dy = Math.max(0, dy);
+      element.style.transform = `translateY(${drag.dy}px)`;
+    }, {passive: false});
+    const letGo = () => {
+      const ended = drag;
+      drag = null;
+      if (!ended?.moving) return;
+      element.style.transition = 'transform .18s ease';
+      // (A finger held still before letting go is no flick.)
+      const speed = performance.now() - ended.at > 120 ? 0 : ended.speed;
+      if (ended.dy > Math.min(120, element.offsetHeight * 0.25) || speed > 0.5) {
+        element.style.transform = `translateY(${window.innerHeight}px)`;
+        window.setTimeout(() => { close(); element.style.transform = ''; element.style.transition = ''; }, 180);
+      } else {
+        element.style.transform = '';
+        window.setTimeout(() => { element.style.transition = ''; }, 200);
+      }
+    };
+    element.addEventListener('touchend', letGo);
+    element.addEventListener('touchcancel', letGo);
   };
-  panel.addEventListener('touchend', letGo);
-  panel.addEventListener('touchcancel', letGo);
+  closeByDragging(panel, {handle: '.status-panel-grip, .status-panel-header', scroller: panel, enabled: () => sheet.matches, close: () => open(false)});
   bar.addEventListener('click', (event) => {
     event.preventDefault();
     // (The response times open their last 24 hours; the panel, with its own button for them, when they cannot be read.)
@@ -266,14 +271,14 @@
       + marks.map(([mark, name]) => `<path class="status-gauge-mark is-${name}" d="M${at(mark, 45)} L${at(mark, 50)}"/>`).join('')
       + `<text x="50" y="46">${figure}%</text><text class="status-gauge-end" x="12" y="58">${least}</text><text class="status-gauge-end" x="88" y="58">100</text></svg><small>${label}</small>`;
   };
-  // A percentile of a type of requests: its time on a bar with marks at its goal and at the limits of its alarms.
+  // A percentile of a type of action: its time on a bar with marks at its goal and at the limits of its alarms.
   const goalRow = (goal) => {
     const seconds = (value) => `${Number(value) / 1000} s`;
     const most = Number(goal.critical_ms) * 1.2;
     const place = (value) => Math.min(100, 100 * Number(value) / most).toFixed(1);
     const marks = [['goal', goal.goal_ms], ['warning', goal.warning_ms], ['critical', goal.critical_ms]];
     const known = goal.value_ms !== null && goal.value_ms !== undefined;
-    const limits = `p${Number(goal.percent)}: the time within which ${Number(goal.percent)} of every 100 requests were answered. Goal under ${seconds(goal.goal_ms)} · Warning from ${seconds(goal.warning_ms)} · Critical from ${seconds(goal.critical_ms)}`;
+    const limits = `p${Number(goal.percent)}: the time within which ${Number(goal.percent)} of every 100 actions were done. Goal under ${seconds(goal.goal_ms)} · Warning from ${seconds(goal.warning_ms)} · Critical from ${seconds(goal.critical_ms)}`;
     return `<div class="status-goal${known ? ` is-${goal.level}` : ''}" title="${limits}"><span>p${Number(goal.percent)}</span>`
       + `<div><div class="status-goal-bar">${known ? `<i style="width:${place(goal.value_ms)}%"></i>` : ''}${marks.map(([name, value]) => `<s class="is-${name}" style="left:${place(value)}%"></s>`).join('')}</div>`
       + `<div class="status-goal-scale">${marks.filter(([, value], index) => !index || place(value) - place(marks[index - 1][1]) > 12).map(([, value]) => `<span style="left:${place(value)}%">${seconds(value)}</span>`).join('')}</div></div>`
@@ -282,7 +287,7 @@
   };
   // How many each list of the server shows (the caches that saved the most; what Redis holds is shown whole).
   const LISTED = 5;
-  // The p95 of a type of requests minute by minute, a column each, in the colours of its levels. The height says where the
+  // The p95 of a type of action minute by minute, a column each, in the colours of its levels. The height says where the
   // time stands among the limits (goal, Warning, Critical, each at its own height), so a very slow minute does not flatten
   // the others. The pointer (or a finger) shows the figures of a minute.
   const drawResponses = (block, timeline, goal) => {
@@ -304,7 +309,7 @@
     };
     const level = (value) => (value >= goal.critical_ms ? 'critical' : value >= goal.warning_ms ? 'warning' : value >= goal.goal_ms ? 'above-goal' : 'goal');
     const worst = timeline.filter(has).reduce((most, item) => (!most || item.p95_ms > most.p95_ms ? item : most), null);
-    const said = minute ? (has(minute) ? `${duration(minute.p95_ms)} · p99 ${duration(minute.p99_ms)}` : 'no requests')
+    const said = minute ? (has(minute) ? `${duration(minute.p95_ms)} · p99 ${duration(minute.p99_ms)}` : 'no actions')
       : worst ? `${duration(worst.p95_ms)} at ${time(worst.at)}` : '';
     const shown = minute || worst;
     block.innerHTML = `<div class="status-response-head"><span>${minute ? 'p95 of that minute' : 'Slowest minute (p95)'}</span><b${shown && has(shown) ? ` class="is-${level(shown.p95_ms)}"` : ''}>${said}</b></div>`
@@ -312,7 +317,7 @@
       + timeline.map((item, at) => (has(item) ? `<i class="is-${level(item.p95_ms)}${at === index ? ' is-pointed' : ''}" style="height:${height(Number(item.p95_ms)).toFixed(1)}%"></i>`
         : `<i class="is-empty${at === index ? ' is-pointed' : ''}"></i>`)).join('')
       + `<s title="Goal: ${Number(goal.goal_ms) / 1000} s"></s></div>`
-      + `<div class="status-response-axis"><span>${time(timeline[0].at)}</span><span>${minute ? `${time(minute.at)} · ${Number(minute.count).toLocaleString('en-GB')} requests` : 'dashed: goal'}</span><span>now</span></div>`;
+      + `<div class="status-response-axis"><span>${time(timeline[0].at)}</span><span>${minute ? `${time(minute.at)} · ${Number(minute.count).toLocaleString('en-GB')} action${Number(minute.count) === 1 ? '' : 's'}` : 'dashed: goal'}</span><span>now</span></div>`;
     if (block.dataset.statusHover) return;
     block.dataset.statusHover = '1';
     const point = (event) => {
@@ -433,7 +438,7 @@
     item.querySelector('[data-status-time-level]').style.width = `${LEVEL_WIDTHS[own.p95_level] || 0}%`;
     const said = Object.entries(TIME_TYPES).map(([key, name]) => {
       const stats = times[key] || {};
-      return stats.p95_ms == null ? `${name}: no requests`
+      return stats.p95_ms == null ? `${name}: no actions`
         : `${name}: p95 ${duration(stats.p95_ms)} · p99 ${duration(stats.p99_ms)} · ${LEVEL_NAMES[stats.level]}`;
     });
     item.title = ['Response times of the last 15 minutes', ...said, 'Click to open Last 24 Hours'].join('\n');
@@ -543,17 +548,16 @@
     const requestsBlock = panel.querySelector('[data-status-requests]');
     if (requestsBlock instanceof HTMLElement && requests && typeof requests === 'object') {
       requestsBlock.hidden = false;
-      const count = Number(requests.count || 0);
+      const count = Number(requests.actions || 0);
       const errors = Number(requests.errors || 0);
-      // (What the open pages ask by themselves the jobs of the server and the visitors not signed in are counted apart: they are in none of the times.)
-      const automatic = Number(requests.automatic?.count || 0);
+      // (The jobs of the server and the pages opened without signing in are counted apart: they are in none of the times.)
       const jobs = Number(requests.automatic?.jobs || 0);
-      const visitors = Number(requests.visitors?.count || 0);
+      const visits = Number(requests.visits || 0);
       const figure = (value) => value.toLocaleString('en-GB');
-      const apart = [automatic ? `${figure(automatic)} automatic${jobs ? ` (${figure(jobs)} job${jobs === 1 ? '' : 's'})` : ''}` : '',
-        visitors ? `${figure(visitors)} of visitors` : ''].filter(Boolean).join(', ');
-      set('[data-status-note="requests"]', [count ? `${figure(count)} user request${count === 1 ? '' : 's'}` : 'No requests of users yet',
-        count ? (errors ? `${figure(errors)} error${errors === 1 ? '' : 's'}` : 'no errors') : '', apart ? `not counted: ${apart}` : ''].filter(Boolean).join(' · '));
+      const apart = [jobs ? `${figure(jobs)} automatic job${jobs === 1 ? '' : 's'}` : '',
+        visits ? `${figure(visits)} anonymous visit${visits === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ');
+      set('[data-status-note="requests"]', [count ? `${figure(count)} user action${count === 1 ? '' : 's'}` : 'No actions of users yet',
+        errors ? `${figure(errors)} error${errors === 1 ? '' : 's'}` : count ? 'no errors' : '', apart ? `not counted: ${apart}` : ''].filter(Boolean).join(' · '));
       for (const [key, stats] of Object.entries(requests.types || {})) {
         const card = panel.querySelector(`[data-status-type="${key}"]`);
         if (!(card instanceof HTMLElement)) continue;
@@ -572,7 +576,7 @@
         const word = chip?.querySelector('b');
         if (word) word.textContent = LEVEL_NAMES[worst] || '';
         card.querySelector('[data-type-count]').textContent = asked
-          ? `${figure(asked)} request${asked === 1 ? '' : 's'}${Number(stats.errors) ? ` · ${figure(Number(stats.errors))} errors` : ''}` : 'No requests';
+          ? `${figure(asked)} action${asked === 1 ? '' : 's'}` : 'No actions';
         card.querySelector('[data-type-goals]').innerHTML = goals.map(goalRow).join('');
         drawResponses(card.querySelector('[data-type-chart]'), Array.isArray(stats.timeline) ? stats.timeline : [], goals[0]);
         const items = Array.isArray(stats.slowest) ? stats.slowest : [];
@@ -584,7 +588,7 @@
           name.title = `${item.label || item.route} (${item.route})`;
           const times = document.createElement('span');
           figures(times, duration(item.mean_ms), item.count);
-          times.title = `${item.count} requests, ${duration(item.mean_ms)} on average`;
+          times.title = `${item.count} action${item.count === 1 ? '' : 's'}, ${duration(item.mean_ms)} on average`;
           row.append(name, times);
           return row;
         }));

@@ -460,14 +460,6 @@ def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] 
             'slowest': [item for item in routes if item['count'] >= SLOWEST_MIN_COUNT][:slowest]}
 
 
-def type_times(minutes: int = 15, overrides: str = '') -> dict[str, dict[str, Any]]:
-    """The requests and the p95 and p99 of each type (see category) in the last ``minutes``, the same as in ``summary``
-    without the rest of its figures: the status bar asks for them all the time."""
-    merged, _scope = _read(max(1, min(KEEP_MINUTES, minutes)))
-    own = {label: counts for label, counts in merged.items() if not label.startswith((AUTOMATIC, VISITOR))}
-    return {name: {key: found[key] for key in ('count', 'p95_ms', 'p99_ms')} for name, found in grouped(own, overrides).items()}
-
-
 def _described(describe: Callable[[str], str] | None, route: str) -> str:
     if describe is None:
         return route

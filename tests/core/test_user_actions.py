@@ -100,6 +100,20 @@ def test_a_job_is_part_of_the_action_that_launched_it():
         assert bound() == 'made' and [item['k'] for item in user_actions._pending] == [CLICK] * notes
 
 
+def test_the_status_panel_counts_the_actions_of_the_last_minutes():
+    launched = [note(300, .3, OTHER, route='(launched a job) POST /api/x'), job(300.2, 1, OTHER), job(330, -1, OTHER, route='JOB ppt-designer/generating a PPT')]
+    ended = counted([opened(0, seconds=.4), note(.5, 3, how='open', route='GET /api/slow'), *(note(400 + at, .5, f'c{at}' * 4) for at in range(3)), *launched])[1]
+    user_actions._local_recent[:] = user_actions.outcomes(ended)
+    found = user_actions.recent(15, goals={'interactive': (1000, 5000)}, now=T + 600)
+    clicks, heavy = found['types']['interactive'], found['types']['heavy']
+    # The page with all it asks for, named by itself and not by its slowest request; the job, by what it did.
+    assert (found['count'], clicks['count'], heavy['count']) == (5, 4, 1)
+    assert clicks['slowest'][0]['route'] == 'GET /reporting' and clicks['slowest'][0]['mean_ms'] == pytest.approx(3500, abs=2)
+    assert clicks['within'] == {'1000': 75, '5000': 100} and len(clicks['timeline']) == 15 and sum(item['count'] for item in clicks['timeline']) == 4
+    assert heavy['slowest'][0]['route'] == 'JOB ppt-designer/generating a PPT' and heavy['slowest'][0]['mean_ms'] == 30000
+    assert user_actions.recent(5, now=T + 600)['count'] == 4
+
+
 def test_the_requests_of_the_pages_are_put_together(client, monkeypatch):
     login(client)
     user_actions.reset()

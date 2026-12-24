@@ -271,16 +271,17 @@ def goals(stats, config, group='interactive'):
 
 
 def bar_times(repository):
-    """The response times of the last 15 minutes for the status bar of the header: the p95 and p99 of each type of requests
+    """The times of the user actions of the last 15 minutes for the status bar of the header: the p95 and p99 of each type
     with their levels, and ``level``, the worst of both, as its card in the panel. Shared by every process for
     BAR_TIMES_SECONDS: each open page of an administrator asks for them every few seconds."""
-    from src.modules.core import request_metrics, shared_cache
+    from src.modules.core import shared_cache
     kept = shared_cache.get_json(BAR_TIMES_KEY)
     if isinstance(kept, dict):
         return kept
     config = policy(repository)
     found = {}
-    for group, stats in request_metrics.type_times(15, config['overrides']).items():
+    for group, figures in user_actions.recent(15)['types'].items():
+        stats = {key: figures[key] for key in ('count', 'p95_ms', 'p99_ms')}
         levels = ['' if stats[f'{metric}_ms'] is None else time_level(stats[f'{metric}_ms'], config, group, metric) for metric in ('p95', 'p99')]
         found[group] = {**stats, 'p95_level': levels[0], 'p99_level': levels[1],
                         'level': max(levels, key=('', 'goal', 'above-goal', 'warning', 'critical').index)}
