@@ -7048,7 +7048,7 @@ def rca_raw_pair(call: Any, source: str, taxonomy: dict[str, Any]) -> tuple[str,
 
 
 def _rca_match(call: Any, taxonomy: dict[str, Any], wanted: set[str]) -> bool:
-    """Whether a call counts in one of the cells of the RCA → Selected Root Category table wanted
+    """Whether a call counts in one of the cells of the table of an RCA against the analysts wanted
     ("source||category of the source||selected category", '—' for none), counted as ``rca_insights`` counts them: the
     calls with a selected category or cause whose source gives a catalog category or cause."""
     selected = (str(call['root_category'] or ''), str(call['root_cause'] or ''))

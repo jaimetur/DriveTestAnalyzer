@@ -450,7 +450,7 @@ The shares and rates divide by every call (qualified or not) of the CDR, Service
 
 ## Root Cause Sources
 
-The **Root Cause Sources** panel compares the root cause sources of the filtered calls (the DT Analyzer RCA, the NetCheck RCA, the RadioLogs RCA and the Selected Cause) and how often they agree: see [Root Cause Analysis → Root Cause Sources](root-cause-analysis.md#root-cause-sources).
+The **Root Cause Sources** panel compares the root cause sources of the filtered calls (the DT Analyzer RCA, the NetCheck RCA, the RadioLogs RCA and the Analysts), one at a time with its buttons, and how often they agree: see [Root Cause Analysis → Root Cause Sources](root-cause-analysis.md#root-cause-sources).
 
 ## Root Cause Analysis
 

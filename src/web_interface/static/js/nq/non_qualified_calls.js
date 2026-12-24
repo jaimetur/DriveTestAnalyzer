@@ -46,7 +46,7 @@
     dta_domain: 'Root Domain (DT Analyzer RCA)', dta_category: 'Root Domain · Category (DT Analyzer RCA)',
     dta_cause: 'Root Domain · Cause (DT Analyzer RCA)',
     dta_raw: 'Category · Cause (DT Analyzer RCA)', netcheck_raw: `Category · Cause (${PROVIDER_RCA})`,
-    script_raw: 'Category · Cause (RadioLogs RCA)', rca_match: 'RCA → Selected Root Category',
+    script_raw: 'Category · Cause (RadioLogs RCA)', rca_match: 'RCA → Analysts Root Category',
     version: 'CDR Version',
   };
   // How the CDRs see a call; "current" is the latest version with nothing to tell.
@@ -115,7 +115,7 @@
     // The table layouts: that of the workspace, that of the user and which one they see; ``layout`` is the one shown.
     layouts: null, layout: {builtin: [], cdr: [], export_cdr: [], fields: [], excel_fields: [], known_fields: [], order: []},
     rateService: '', failureService: '', sections: [], statusRules: [], conditionFields: {}, ruleOperators: {}, fieldSources: {}, trackingRefs: {},
-    rcaRefs: {}, dtaRefs: {}, dtaRca: {}, callFields: [], rcaResults: {}, rcaSources: {}, matrixSource: 'dta',
+    rcaRefs: {}, dtaRefs: {}, dtaRca: {}, callFields: [], rcaResults: {}, rcaSources: {}, sourceShown: 'dta',
     // The values each filter offers among the calls of the other filters (null until known: every value).
     available: null, availableSignature: '',
   };
@@ -868,10 +868,10 @@
     if (field === 'hotspot') return state.hotspotLabels[value] || 'Hotspot of the NQ Prioritization';
     if (field === 'consecutive_issue') return state.hotspotLabels[value] || 'Time-window issue of the NQ Prioritization';
     if (field === 'clustered_issue') return state.hotspotLabels[value] || 'Clustered issue of the NQ Prioritization';
-    // A cell of the RCA → Selected Root Category table: "dta||Coverage||Interference".
+    // A cell of the table of an RCA against the analysts: "dta||Coverage||Interference".
     if (field === 'rca_match') {
       const [source, category, selected] = value.split('||');
-      return `${MATRIX_SOURCES[source] || source} ${category} → Selected ${selected}`;
+      return `${MATRIX_SOURCES[source] || source} ${category} → Analysts ${selected}`;
     }
     return value.replace(/\|\|$/, '').replace('||', ' · ');
   };
@@ -3404,26 +3404,20 @@
   // How the categories one RCA source maps to relate to the Root Categories the analysts selected.
   const MATRIX_SOURCES = {dta: 'DT Analyzer RCA', netcheck: PROVIDER_RCA, script: 'RadioLogs RCA'};
   const renderMatrix = (insights) => {
-    const matrix = insights.confusion[state.matrixSource] || {rows: [], columns: [], cells: []};
-    const tabs = $('nq-sources-matrix-tabs');
-    tabs.replaceChildren(...Object.entries(MATRIX_SOURCES).map(([source, label]) => {
-      const tab = node('button', label, 'nq-rate-tab');
-      tab.type = 'button';
-      tab.setAttribute('role', 'tab');
-      tab.setAttribute('aria-selected', String(source === state.matrixSource));
-      tab.classList.toggle('is-active', source === state.matrixSource);
-      tab.addEventListener('click', () => { state.matrixSource = source; renderMatrix(insights); });
-      return tab;
-    }));
+    // (The analysts are not compared with themselves.)
+    const source = state.sourceShown;
+    $('nq-sources-matrix-section').hidden = !MATRIX_SOURCES[source];
+    if (!MATRIX_SOURCES[source]) return;
+    $('nq-sources-matrix-title').textContent = `${MATRIX_SOURCES[source]} → Analysts`;
+    const matrix = insights.confusion[source] || {rows: [], columns: [], cells: []};
     const table = $('nq-sources-matrix');
     const head = node('thead');
     const headRow = node('tr');
-    headRow.append(node('th', `${MATRIX_SOURCES[state.matrixSource] || 'DT Analyzer RCA'} ↓ · Selected →`));
+    headRow.append(node('th', `${MATRIX_SOURCES[source]} ↓ · Analysts →`));
     matrix.columns.forEach((column) => headRow.append(node('th', column)));
     head.append(headRow);
     const body = node('tbody');
     const highest = Math.max(1, ...matrix.cells.flat());
-    const source = MATRIX_SOURCES[state.matrixSource] ? state.matrixSource : 'dta';
     matrix.rows.forEach((name, rowIndex) => {
       const row = node('tr');
       row.append(node('th', name));
@@ -3441,7 +3435,7 @@
     });
     if (!matrix.rows.length) {
       const row = node('tr');
-      const cell = node('td', 'No call has both a proposal of this source and a selected root category yet.', 'nq-empty');
+      const cell = node('td', 'No call has both a proposal of this source and a root category of the analysts yet.', 'nq-empty');
       cell.colSpan = Math.max(2, matrix.columns.length + 1);
       row.append(cell);
       body.append(row);
@@ -3479,21 +3473,15 @@
       kpiCard(PROVIDER_RCA, number(coverage.netcheck), `${percent(coverage.netcheck, coverage.total)} classified by ${PROVIDER_NAME}`, 'team'),
       kpiCard('RadioLogs RCA', number(coverage.script), `${percent(coverage.script, coverage.total)} have RadioLogs RCA results`, 'attended'),
     ), line(
-      kpiCard('Selected Cause', number(coverage.selected), `${percent(coverage.selected, coverage.total)} have a root category or cause`, 'closed'),
-      kpiCard('Selected Cause ↔ DT Analyzer RCA', rate(agreement.selected_dta), `${number(agreement.selected_dta.agree)} of ${number(agreement.selected_dta.compared)} calls agree`, 'commented'),
-      kpiCard(`Selected Cause ↔ ${PROVIDER_RCA}`, rate(agreement.selected_netcheck), `${number(agreement.selected_netcheck.agree)} of ${number(agreement.selected_netcheck.compared)} calls agree`, 'commented'),
-      kpiCard('Selected Cause ↔ RadioLogs RCA', rate(agreement.selected_script), `${number(agreement.selected_script.agree)} of ${number(agreement.selected_script.compared)} calls agree`, 'commented'),
+      kpiCard('Analysts', number(coverage.selected), `${percent(coverage.selected, coverage.total)} have a root category or cause`, 'closed'),
+      kpiCard('Analysts ↔ DT Analyzer RCA', rate(agreement.selected_dta), `${number(agreement.selected_dta.agree)} of ${number(agreement.selected_dta.compared)} calls agree`, 'commented'),
+      kpiCard(`Analysts ↔ ${PROVIDER_RCA}`, rate(agreement.selected_netcheck), `${number(agreement.selected_netcheck.agree)} of ${number(agreement.selected_netcheck.compared)} calls agree`, 'commented'),
+      kpiCard('Analysts ↔ RadioLogs RCA', rate(agreement.selected_script), `${number(agreement.selected_script.agree)} of ${number(agreement.selected_script.compared)} calls agree`, 'commented'),
     ), line(
       kpiCard(`DT Analyzer RCA ↔ ${PROVIDER_RCA}`, rate(agreement.netcheck_dta), `${number(agreement.netcheck_dta.agree)} of ${number(agreement.netcheck_dta.compared)} calls agree`, 'open'),
       kpiCard('DT Analyzer RCA ↔ RadioLogs RCA', rate(agreement.script_dta), `${number(agreement.script_dta.agree)} of ${number(agreement.script_dta.compared)} calls agree`, 'open'),
       kpiCard(`${PROVIDER_RCA} ↔ RadioLogs RCA`, rate(agreement.netcheck_script), `${number(agreement.netcheck_script.agree)} of ${number(agreement.netcheck_script.compared)} calls agree`, 'open'),
     ));
-    $('nq-sources-hierarchies').replaceChildren(
-      hierarchyCard('DT Analyzer RCA → Root Cause', 'Root Category → Root Cause it finds from the data of the CDR; click to drill down', insights.hierarchies.dta, 'dta'),
-      hierarchyCard(`${PROVIDER_RCA} → Root Cause`, 'Failure Category → Subcategory of the CDR; click to drill down', insights.hierarchies.netcheck, 'netcheck'),
-      hierarchyCard('RadioLogs RCA → Root Cause', 'Suggested Category → Cause of the RadioLogs RCA; click to drill down', insights.hierarchies.script, 'script'),
-      hierarchyCard('Selected Root Cause', 'Root Category → Root Cause the analysts chose; click to drill down', insights.hierarchies.selected, 'selected'),
-    );
     // What each source proposes translated onto the Root Cause Catalog; a category shows the calls the source puts in it.
     const catalogCard = (title, note, source, filter) => {
       const items = insights.mapped[source] || [];
@@ -3511,12 +3499,6 @@
       });
       return card;
     };
-    $('nq-sources-catalog').replaceChildren(
-      catalogCard('DT Analyzer RCA → Root Category', 'The Root Category it finds from the data of the CDR', 'dta', 'dta_category'),
-      catalogCard(`${PROVIDER_RCA} → Root Category`, 'Its categories translated onto the Root Cause Catalog', 'netcheck', 'netcheck_category'),
-      catalogCard('RadioLogs RCA → Root Category', 'Its categories translated onto the Root Cause Catalog', 'script', 'script_category'),
-      catalogCard('Selected Root Category', 'The Root Category the analysts chose', 'selected', 'root_category'),
-    );
     // The root domains of each source above its hierarchy: a domain shows the calls the source puts in it. The values of
     // the NetCheck RCA or the RadioLogs RCA that map onto no domain are Not classified, which their filters cannot tell
     // from the calls without values.
@@ -3528,20 +3510,46 @@
       card.querySelector('h3').after(node('p', note, 'nq-muted nq-hierarchy-note'));
       return card;
     };
-    $('nq-sources-domains').replaceChildren(
-      domainCard('DT Analyzer RCA → Root Domain', 'The root domain it finds from the data of the CDR', 'dta', 'dta_domain'),
-      domainCard(`${PROVIDER_RCA} → Root Domain`, 'Its categories translated onto the root domains of the catalog', 'netcheck', 'netcheck_domain'),
-      domainCard('RadioLogs RCA → Root Domain', 'Its categories translated onto the root domains of the catalog', 'script', 'script_domain'),
-      domainCard('Selected Root Domain', 'The root domain of the category the analysts chose', 'selected', 'root_domain'),
+    // The source chosen in the tabs, one at a time: its root domains, categories and causes.
+    const mapped = (place) => `Its categories translated onto the ${place}`;
+    const [name, domainNote, categoryNote, causeNote] = {
+      dta: ['DT Analyzer RCA', 'The root domain it finds from the data of the CDR', 'The Root Category it finds from the data of the CDR',
+        'Root Category → Root Cause it finds from the data of the CDR; click to drill down'],
+      netcheck: [PROVIDER_RCA, mapped('root domains of the catalog'), mapped('Root Cause Catalog'),
+        'Failure Category → Subcategory of the CDR; click to drill down'],
+      script: ['RadioLogs RCA', mapped('root domains of the catalog'), mapped('Root Cause Catalog'),
+        'Suggested Category → Cause of the RadioLogs RCA; click to drill down'],
+      selected: ['Analysts', 'The root domain of the category the analysts chose', 'The Root Category the analysts chose',
+        'Root Category → Root Cause the analysts chose; click to drill down'],
+    }[state.sourceShown];
+    const source = state.sourceShown;
+    const filter = (kind) => `${source === 'selected' ? 'root' : source}_${kind}`;
+    $('nq-sources-cards').replaceChildren(
+      domainCard(`${name} → Root Domain`, domainNote, source, filter('domain')),
+      catalogCard(`${name} → Root Category`, categoryNote, source, filter('category')),
+      hierarchyCard(`${name} → Root Cause`, causeNote, insights.hierarchies[source], source),
     );
     renderMatrix(insights);
   };
+  // The insights last read: choosing another source shows it at once.
+  let sourcesShown = null;
+  $('nq-sources-tabs').querySelectorAll('[data-nq-source-tab]').forEach((tab) => tab.addEventListener('click', () => {
+    state.sourceShown = tab.dataset.nqSourceTab;
+    $('nq-sources-tabs').querySelectorAll('[data-nq-source-tab]').forEach((other) => {
+      other.classList.toggle('is-active', other === tab);
+      other.setAttribute('aria-selected', String(other === tab));
+    });
+    if (sourcesShown) renderSources(sourcesShown);
+  }));
   let sourcesToken = 0;
   async function loadSources() {
     const token = ++sourcesToken;
     try {
       const insights = await api('/api/non-qualified-calls/rca/insights', {method: 'POST', body: JSON.stringify({filters: currentFilters()})});
-      if (token === sourcesToken) renderSources(insights);
+      if (token === sourcesToken) {
+        sourcesShown = insights;
+        renderSources(insights);
+      }
     } catch (error) {
       if (token === sourcesToken) $('nq-sources-kpis').replaceChildren(node('p', error.message, 'nq-muted'));
     }

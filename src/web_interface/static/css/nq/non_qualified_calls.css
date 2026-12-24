@@ -1132,6 +1132,11 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
 .nq-hierarchies { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
 @media (max-width: 1500px) { .nq-hierarchies { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 900px) { .nq-hierarchies { grid-template-columns: minmax(0, 1fr); } }
+/* Root Cause Sources: one source at a time, its three cards side by side. */
+.nq-source-tabs { margin-top: 16px; max-width: 100%; }
+#nq-sources-matrix-section[hidden] { display: none; }
+.nq-source-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .nq-source-cards { grid-template-columns: minmax(0, 1fr); } }
 .nq-hierarchy-note { margin: -.3rem 0 .4rem; font-size: .76rem; }
 .non-qualified-calls .nq-hierarchy-row.is-category { font-weight: 800; }
 .non-qualified-calls .nq-hierarchy-row.is-cause { padding-left: 1.2rem; color: var(--nq-muted); font-size: .76rem; }

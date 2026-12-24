@@ -1324,11 +1324,11 @@ def rca_insight_panels(insights: dict[str, Any]) -> list[tuple[str | SlideTitle,
     # analysts and with the other RCAs.
     coverage_cards = [
         ('Calls', _number(total), 'Selected Non-Qualified Calls', 'total'), covered('DT Analyzer RCA', 'dta', '#8e24aa'),
-        covered(provider_rca, 'netcheck', 'attended'), covered('RadioLogs RCA', 'script', 'team'), covered('Selected Cause', 'selected', 'closed'),
+        covered(provider_rca, 'netcheck', 'attended'), covered('RadioLogs RCA', 'script', 'team'), covered('Analysts', 'selected', 'closed'),
     ]
     agreement_cards = [
-        rate('Selected Cause', 'DT Analyzer RCA', 'selected_dta', 'commented'), rate('Selected Cause', provider_rca, 'selected_netcheck', 'commented'),
-        rate('Selected Cause', 'RadioLogs RCA', 'selected_script', 'commented'), rate('DT Analyzer RCA', provider_rca, 'netcheck_dta', 'open'),
+        rate('Analysts', 'DT Analyzer RCA', 'selected_dta', 'commented'), rate('Analysts', provider_rca, 'selected_netcheck', 'commented'),
+        rate('Analysts', 'RadioLogs RCA', 'selected_script', 'commented'), rate('DT Analyzer RCA', provider_rca, 'netcheck_dta', 'open'),
         rate('DT Analyzer RCA', 'RadioLogs RCA', 'script_dta', 'open'), rate(provider_rca, 'RadioLogs RCA', 'netcheck_script', 'open'),
     ]
 
@@ -1351,23 +1351,22 @@ def rca_insight_panels(insights: dict[str, Any]) -> list[tuple[str | SlideTitle,
              ('Its categories translated onto the root domains of the catalog', 'Its categories translated onto the Root Cause Catalog')),
             ('RadioLogs RCA', 'script', 'No catalog category',
              ('Its categories translated onto the root domains of the catalog', 'Its categories translated onto the Root Cause Catalog')),
-            ('Selected', 'selected', 'No category',
+            ('Analysts', 'selected', 'No category',
              ('The root domain of the category the analysts chose', 'The Root Category the analysts chose')))):
         left = index * (width + gap)
-        arrow = ' → ' if source != 'selected' else ' '
         catalog.card(left, top, width, middle - top)
-        _bar_section(catalog, left, top, width, middle, f'{name}{arrow}Root Domain', notes[0],
+        _bar_section(catalog, left, top, width, middle, f'{name} → Root Domain', notes[0],
                      [(True, item['domain'], int(item['count']), [], item.get('color') or RASPBERRY) for item in domains.get(source) or []],
                      compact=True)
         catalog.card(left, middle + 0.08, width, catalog.height - middle - 0.08)
-        _bar_section(catalog, left, middle + 0.08, width, catalog.height - 0.04, f'{name}{arrow}Root Category', notes[1],
+        _bar_section(catalog, left, middle + 0.08, width, catalog.height - 0.04, f'{name} → Root Category', notes[1],
                      _category_lines(mapped.get(source) or [], unnamed), compact=True)
     sources = indicators(agreement_cards)
-    # (Titled as the cards above them: the source → Root Cause, and Selected Root Cause.)
+    # (Titled as the cards above them: the source → Root Cause.)
     for index, (title, note, source) in enumerate((('DT Analyzer RCA → Root Cause', 'Root Category → Root Cause it finds', 'dta'),
                                                    (f'{provider_rca} → Root Cause', 'Failure Category → Subcategory of the CDR', 'netcheck'),
                                                    ('RadioLogs RCA → Root Cause', 'Suggested Category → Cause of the RadioLogs RCA', 'script'),
-                                                   ('Selected Root Cause', 'Root Category → Root Cause the analysts chose', 'selected'))):
+                                                   ('Analysts → Root Cause', 'Root Category → Root Cause the analysts chose', 'selected'))):
         left = index * (width + gap)
         sources.card(left, top, width, sources.height - top)
         _bar_section(sources, left, top, width, sources.height - 0.08, title, note,

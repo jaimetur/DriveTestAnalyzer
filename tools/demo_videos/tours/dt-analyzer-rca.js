@@ -135,7 +135,7 @@ module.exports = {
       de: 'Darunter jede Quelle nach Domäne, Kategorie und Ursache… und diese Matrix zeigt für jede vorgeschlagene Ursache, was die Analysten am Ende gewählt haben.',
       it: 'Sotto, ogni fonte per dominio, categoria e causa… e questa matrice mostra, per ogni causa proposta, cosa hanno scelto alla fine gli analisti.',
       pt: 'Em baixo, cada fonte por domínio, categoria e causa… e esta matriz mostra, para cada causa proposta, o que os analistas escolheram no fim.',
-    }, do: async (r) => { await r.scroll(700); await r.click('#nq-sources-matrix-tabs button', 'RadioLogs RCA'); await r.settle(); await r.click('#nq-sources-matrix-tabs button', 'DT Analyzer RCA'); } },
+    }, do: async (r) => { await r.scroll(700); await r.click('#nq-sources-tabs button', 'RadioLogs RCA'); await r.settle(); await r.click('#nq-sources-tabs button', 'DT Analyzer RCA'); } },
     { say: {
       en: "Root Cause Analysis reads the same calls by domain, call type, NR Mode and technology. I simply choose the DT Analyzer RCA as the source.",
       es: 'Root Cause Analysis lee las mismas llamadas por dominio, tipo de llamada, NR Mode y tecnología. Solo elijo el DT Analyzer RCA como fuente.',
