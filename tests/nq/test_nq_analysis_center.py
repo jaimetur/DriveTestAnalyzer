@@ -1303,6 +1303,8 @@ def test_admins_import_the_analyses_of_the_previous_tool_by_join_id(client, tmp_
     assert 'grid-template-rows: auto auto auto auto minmax(0, 1fr); width: min(620px, 100vw);' in styles
     # The phase cards leave out the calls without a value unless Show Empty Status (unchecked) is checked.
     assert '<input type="checkbox" id="nq-life-show-empty"> Show Empty Status</label>' in page
+    # On a phone the progress per period and the stalled calls keep their main columns, the rest in a line below (ticket #321).
+    assert "{main: [0, 3, 4]}" in script and "'nq-phone-line'" in script and '.nq-stats-table .nq-phone-line { display: none; }' in styles
     # Nor list the values no call has unless Show Values without Calls (unchecked) is checked (ticket #320).
     assert '<input type="checkbox" id="nq-life-show-unused"> Show Values without Calls</label>' in page
     assert "const base = phase.drill || showEmpty ? queued : items.reduce((sum, item) => sum + item.count, 0);" in script

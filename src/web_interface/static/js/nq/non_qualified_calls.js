@@ -2655,15 +2655,19 @@
     card.append(svg, legend);
     return card;
   };
-  const statsTable = (table, columns, rows, {drillRow = null} = {}) => {
+  // ``main``: the columns a phone keeps; the other figures of a row go in a line below them, without the empty ones and the zeros.
+  const statsTable = (table, columns, rows, {drillRow = null, main = null} = {}) => {
+    const phoneClass = (index) => (main && !main.includes(index) ? 'nq-desktop-cell' : '');
     const head = node('thead');
     const headRow = node('tr');
-    columns.forEach((column) => headRow.append(node('th', column)));
+    columns.forEach((column, index) => headRow.append(node('th', column, phoneClass(index))));
     head.append(headRow);
     const body = node('tbody');
     rows.forEach((values, rowIndex) => {
       const row = node('tr');
-      values.forEach((value, index) => row.append(node('td', value, index ? 'nq-number' : '')));
+      values.forEach((value, index) => row.append(node('td', value, `${index ? 'nq-number' : ''} ${phoneClass(index)}`.trim())));
+      const more = values.flatMap((value, index) => (phoneClass(index) && !['0', '—'].includes(value) ? [`${columns[index]}: ${value}`] : []));
+      if (more.length) row.append(node('td', more.join(' · '), 'nq-phone-line'));
       const pairs = drillRow?.(rowIndex);
       if (pairs) {
         row.classList.add('nq-drill-row');
@@ -2692,11 +2696,15 @@
     if (!shown.length) { host.replaceChildren(node('p', 'No dated activity for this selection.', 'nq-muted')); return; }
     const series = [['detected', 'Detected', '#8a6b76'], ['analysed', 'Analysed', '#2e8b57']];
     const lines = [['queued_backlog', 'Queue backlog', '#b0234f', '']];
-    const width = Math.max(640, shown.length * 64);
+    const left = 40;
+    // A phone draws the periods in the width it has, their names slanted when they do not fit.
+    const room = host.clientWidth - left;
+    const narrow = room > 0 && room < 600;
+    const width = narrow ? room : Math.max(640, shown.length * 64);
+    const slanted = narrow && width / shown.length < 56;
     const height = 240;
     const top = 16;
-    const bottom = 40;
-    const left = 40;
+    const bottom = slanted ? 58 : 40;
     const plot = height - top - bottom;
     const maximum = Math.max(1, ...shown.flatMap((period) => [...series.map(([key]) => period[key]), ...lines.map(([key]) => period[key] || 0)]));
     const svg = svgNode('svg', {viewBox: `0 0 ${width + left} ${height}`, class: 'nq-timeline-svg', role: 'img', 'aria-label': 'Progress per period'});
@@ -2708,7 +2716,7 @@
       svg.append(label);
     });
     const slot = width / shown.length;
-    const bar = Math.min(16, (slot - 12) / series.length);
+    const bar = Math.min(16, Math.max(slot - 12, slot * 0.7) / series.length);
     const points = lines.map(() => []);
     const zones = [];
     shown.forEach((period, index) => {
@@ -2716,7 +2724,7 @@
       series.forEach(([key, label, color], position) => {
         const value = period[key];
         const barHeight = (value / maximum) * plot;
-        svg.append(svgNode('rect', {x: x + position * bar, y: top + plot - barHeight, width: bar - 2, height: barHeight, rx: 2, fill: color}));
+        svg.append(svgNode('rect', {x: x + position * bar, y: top + plot - barHeight, width: Math.max(bar - 2, bar * 0.7), height: barHeight, rx: 2, fill: color}));
       });
       // The whole period column answers the pointer with every value of the period.
       const zone = svgNode('rect', {x: left + index * slot, y: top, width: slot, height: plot, class: 'nq-timeline-zone'});
@@ -2726,7 +2734,9 @@
       zone.addEventListener('click', () => { chartTooltip.hide(); drill([['period', `${$('nq-granularity').value}:${period.period}`]]); });
       zones.push(zone);
       lines.forEach(([key], line) => points[line].push(`${left + index * slot + slot / 2},${top + plot - ((period[key] || 0) / maximum) * plot}`));
-      const caption = svgNode('text', {x: left + index * slot + slot / 2, y: height - bottom + 16, 'text-anchor': 'middle', class: 'nq-axis-label'});
+      const middle = left + index * slot + slot / 2;
+      const caption = svgNode('text', {x: middle, y: height - bottom + 16, 'text-anchor': slanted ? 'end' : 'middle', class: 'nq-axis-label',
+        ...(slanted ? {transform: `rotate(-50 ${middle} ${height - bottom + 10})`} : {})});
       caption.textContent = period.period;
       svg.append(caption);
     });
@@ -2811,7 +2821,8 @@
     periods.map((period) => [period.period, number(period.detected), number(period.attended), number(period.comments),
       ...progress.statuses.map((status) => number(period.statuses[status] || 0)), number(period.analysed), number(period.requeued), number(period.closed), number(period.reopened),
       number(period.queued_backlog || 0), number(period.tracked_backlog || 0), period.avg_days_to_analyse === null ? '—' : period.avg_days_to_analyse.toFixed(1)]),
-    {drillRow: (index) => [['period', `${progress.granularity}:${periods[index].period}`]]});
+    {drillRow: (index) => [['period', `${progress.granularity}:${periods[index].period}`]],
+      main: [0, 1, 4 + progress.statuses.length, 6 + progress.statuses.length, 8 + progress.statuses.length]});
     const agingTotal = progress.aging.reduce((sum, item) => sum + item.count, 0);
     const maxAge = Math.max(1, ...progress.aging.map((item) => item.count));
     $('nq-aging').replaceChildren(...progress.aging.map((item) => {
@@ -3321,7 +3332,7 @@
     $('nq-life-stalled-title').textContent = `Stalled Open Calls · no change for ${life.stalled_days}+ days (${number(life.stalled_total)})`;
     statsTable($('nq-life-stalled'), ['Status', 'Operator', 'Campaign', 'City', 'Days Without Change', 'Followed Up'],
       life.stalled.map((item) => [item.status, item.operator || '—', campaignLabel(item.campaign) || '—', item.city || '—',
-        number(item.days), item.followed_up ? 'Yes' : 'Not yet']));
+        number(item.days), item.followed_up ? 'Yes' : 'Not yet']), {main: [0, 3, 4]});
     // Each stalled call opens on a click.
     [...$('nq-life-stalled').tBodies[0].rows].forEach((row, index) => {
       const item = life.stalled[index];
