@@ -29852,9 +29852,8 @@ def radiologs_rca_cycle(requested: dict[str, str] | None = None, due_ids: set[st
                     began = monotonic()
                     try:
                         processed = radiologs_rca_run_day(engine, workspace, task_repository, settings)
-                        if processed:  # (Each day is a job: of who pressed Run Now, else of the server.)
-                            job_times.count('radiologs_rca_cycle', monotonic() - began,
-                                            RADIOLOGS_RCA_STATE.get('asked_by', {}).get(workspace.id, '') if requested is not None else '')
+                        if processed:  # (Each day is a job of the server, also after Run Now: nobody waits for it.)
+                            job_times.count('radiologs_rca_cycle', monotonic() - began)
                     except Exception as exc:  # noqa: BLE001 - shown on its page, tried again on the next check
                         radiologs_rca_workspace_state(workspace.id)['error'] = str(exc)
                         task_repository.try_add_log('RadioLogs RCA', 'radiologs_rca_failed', json.dumps({'error': str(exc)}))
@@ -29914,8 +29913,6 @@ def radiologs_rca_loop(stop_event: Event) -> None:
                         asked[workspace_id] = action
                 requests.clear()
                 radiologs_rca_cycle(asked)
-                for workspace_id in asked:
-                    RADIOLOGS_RCA_STATE.get('asked_by', {}).pop(workspace_id, None)
             else:
                 # (A deployment waits: the checks due are made after it.)
                 if float(RADIOLOGS_RCA_STATE.get('drain_until') or 0) <= now:
@@ -30338,7 +30335,6 @@ def run_workspace_radiologs_rca(action: str = Form('run'), user: SessionUser = D
     """Run Now: the pipeline of this server for the active workspace, then the import, in the background."""
     if not current_workspace():
         return workspace_radiologs_rca_redirect({'radiologs_rca_error': 'Open a workspace first.'})
-    RADIOLOGS_RCA_STATE.setdefault('asked_by', {})[current_workspace().id] = user.username
     RADIOLOGS_RCA_STATE['requests'].add(('run', current_workspace().id))
     RADIOLOGS_RCA_WAKE.set()
     repository.try_add_log(user.username, 'radiologs_rca_requested', json.dumps({'action': 'run', 'workspace': current_workspace().name}))

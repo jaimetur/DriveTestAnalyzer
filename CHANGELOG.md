@@ -36,6 +36,7 @@
 - **Status filter Not Attended in NQ Calls:** it shows those calls, not every call; so do the root causes whose name starts with *Not* ([ticket #307](https://108.132.147.165:8443/tickets/307)).
 - **Logs of the Data sessions in RadioLogs RCA:** the pipeline of the server finds the drivetest log of the failed Data sessions, which it never did, so they get their Layer3 Logs and root cause; the days already done are processed again ([ticket #308](https://108.132.147.165:8443/tickets/308)).
 - **Panel screenshots and downloads on the iPhone and Safari:** upright texts, such as the column names of the table of an RCA against the analysts, are in the image ([ticket #313](https://108.132.147.165:8443/tickets/313)).
+- **Days of the RadioLogs RCA in the response times:** each day processed counts in **Automatic Jobs** of Last 24 Hours, also after **Run Now**; those of Run Now were missing from the table and turned **Heavy work** of the status panel critical on a healthy server ([ticket #315](https://108.132.147.165:8443/tickets/315)).
 
 #### 📚 Documentation:
 

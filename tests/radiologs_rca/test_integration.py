@@ -272,6 +272,18 @@ def test_the_checks_are_counted_from_midnight_and_a_missed_one_is_made_up_for(cl
     assert core.radiologs_rca_due_checks(at('12:00')) and len(cycles) == 3
 
 
+def test_each_day_is_an_automatic_job_also_after_run_now(client, monkeypatch):
+    login(client)
+    client.post('/workspace-config/radiologs-rca/save', data=workspace_form())
+    days, counted = [True, True, False], []
+    monkeypatch.setattr(core, 'radiologs_rca_export_cdrs', lambda *args: None)
+    monkeypatch.setattr(core, 'import_radiologs_rca_runs', lambda *args: None)
+    monkeypatch.setattr(core, 'radiologs_rca_run_day', lambda *args: days.pop(0))
+    monkeypatch.setattr(core.job_times.request_metrics, 'record', lambda *args, **values: counted.append((args[1], values['username'], values['automatic'])))
+    core.radiologs_rca_cycle({core.current_workspace().id: 'run'})
+    assert not days and counted == [('workspace/RadioLogs RCA', '', True)] * 2
+
+
 def test_the_failed_days_are_tried_again_once_a_day():
     import sys
     from datetime import date, timedelta
