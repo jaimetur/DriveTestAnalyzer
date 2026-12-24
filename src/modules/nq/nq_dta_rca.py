@@ -36,7 +36,7 @@ from typing import Any
 
 from src.modules.nq.nq_catalog import canonical_technology, evidence_result, keyword_found, keywords, normalized_text, technology_of
 
-ENGINE_VERSION = 13
+ENGINE_VERSION = 14
 SOURCE_LABEL = 'DT Analyzer RCA'
 RULES_STATE_KEY = 'nq_dta_rca_rules'
 FINGERPRINT_STATE_KEY = 'nq_dta_rca_fingerprint'
@@ -291,10 +291,6 @@ _DEFAULT_RULES: tuple[tuple[str, str, tuple[str, ...], str, tuple[tuple[str, str
     ('device', 'Device or test setup', (), 'any',
      (('failure_text', 'contains', 'modem, device, test setup, ue crash, at command, script error, battery'),),
      'Device & Test Setup', 'Device or test setup', ''),
-    # A log whose UE measured nothing: the device or the logging of the test.
-    ('l3-no-measurements', 'No measurements in the drivetest log', (), 'all',
-     (('l3_no_measurements', 'ge', 1), ('l3_lte_rsrp_end', 'empty', ''), ('l3_nr_rsrp_end', 'empty', '')),
-     'Device & Test Setup', 'No measurements in the log', ''),
     # A lack of resources: the insufficient resources or congestion the provider reports of the core, and the access the
     # network rejects in the signalling of the CDR itself (or as the provider reports it).
     ('core-resources', 'Insufficient resources of the core', (), 'any',
@@ -768,7 +764,7 @@ ADDED_RULES = {
         'overshooting', 'nr-overshooting-coverage', 'overshooting-coverage', 'nr-pci-collision', 'pci-collision', 'nr-ping-pong',
         'ping-pong', 'nr-cell-load', 'cell-load'),
     # The rules of the Layer3 Logs.
-    4: ('l3-no-measurements', 'l3-scg-failure-coverage', 'l3-reestablishment-coverage', 'l3-missing-handover', 'l3-lte-coverage',
+    4: ('l3-scg-failure-coverage', 'l3-reestablishment-coverage', 'l3-missing-handover', 'l3-lte-coverage',
         'l3-nr-coverage', 'l3-uplink', 'l3-lte-interference', 'l3-nr-interference', 'l3-scg-failure', 'l3-reestablishment',
         'l3-lte-bler', 'l3-nr-bler'),
     # The radio of the failed side and of the other side (Layer3 Logs and RadioLogs RCA).
@@ -785,7 +781,9 @@ TEXT_RULE_KEYS = ('subscriber-identity', 'tracking-area-update', 'bearer-deactiv
 # workspace whose rules are still together right after the one they followed (as the default rules had them) takes the new
 # place, once, before the new rules of that version are added.
 MOVED_RULES = {8: ((NETWORK_RULE_KEYS, 'session-in-gsm', 'authentication'),
-                   (('subscriber-identity',), 'l3-no-measurements', SIDE_RULE_KEYS[-1])),
+                   (('subscriber-identity',), 'l3-no-measurements', SIDE_RULE_KEYS[-1]),
+                   # (The same without the rule of the logs without measurements, removed in version 14.)
+                   (('subscriber-identity',), 'device', SIDE_RULE_KEYS[-1])),
               # What the provider reports outside the radio after the radio and what the provider reports of it, the
               # tracking area update before the subscriber identity, then the authentication and the radio link failures.
               11: ((TEXT_RULE_KEYS, SIDE_RULE_KEYS[-1], 'reported-interference'),
@@ -826,6 +824,14 @@ CHANGED_RULES = {
                                                     'scgfailure, rrc'),),
         'inter-rat': (('failure_text', 'contains', 'inter-rat, irat, redirection, 4g -> 5g, 5g -> 4g'),),
     },
+}
+
+# The default rules each version of the engine removed, with their conditions and what they gave: a workspace whose rule is
+# still as it was loses it, a rule an admin changed is kept.
+REMOVED_RULES = {
+    # A log without measurements says nothing of the failure: the rules read the CDR of the call (ticket #309).
+    14: {'l3-no-measurements': ((('l3_no_measurements', 'ge', 1), ('l3_lte_rsrp_end', 'empty', ''), ('l3_nr_rsrp_end', 'empty', '')),
+                                'Device & Test Setup', 'No measurements in the log')},
 }
 
 
@@ -878,6 +884,37 @@ def move_default_rules(repository: Any, version: int) -> list[str]:
                  'enabled': sum(rule['enabled'] for rule in rules),
                  'changes': [f'Rule moved: {name}' for name in moved]}, ensure_ascii=False))
     return moved
+
+
+def remove_default_rules(repository: Any, version: int) -> list[str]:
+    """Take out of the rules of a workspace (with rules of its own) the default rules ``version`` removed, where they are
+    still as they were; App Events says which."""
+    try:
+        stored = json.loads(repository.get_workspace_state(RULES_STATE_KEY) or 'null')
+    except (TypeError, ValueError):
+        stored = None
+    if not isinstance(stored, list) or not stored:
+        return []
+    rules = normalize_rules(stored)
+    former = REMOVED_RULES.get(version, {})
+
+    def as_it_was(rule: dict[str, Any]) -> bool:
+        if rule['key'] not in former:
+            return False
+        conditions, category, cause = former[rule['key']]
+        before = [{'input': key, 'op': op, 'value': value} for key, op, value in conditions]
+        return (rule['conditions'], rule['services'], rule['match'], rule['category'], rule['cause']) == (before, [], 'all', category, cause)
+
+    removed = [rule['name'] for rule in rules if as_it_was(rule)]
+    if removed:
+        rules = [rule for rule in rules if not as_it_was(rule)]
+        repository.set_workspace_state(RULES_STATE_KEY, json.dumps(rules, ensure_ascii=False))
+        if hasattr(repository, 'try_add_log'):
+            repository.try_add_log('system', 'nq_dta_rca_rules', json.dumps(
+                {'message': 'Default rules of the DT Analyzer RCA removed from the rules of the workspace.', 'rules': len(rules),
+                 'enabled': sum(rule['enabled'] for rule in rules), 'changes': [f'Rule removed: {name}' for name in removed]},
+                ensure_ascii=False))
+    return removed
 
 
 def add_new_default_rules(repository: Any, version: int) -> list[str]:
@@ -1443,6 +1480,12 @@ def confidence(rule_key: str, category: str, measured: bool, inputs: dict[str, A
     return CONFIDENCE_LOW, 'only descriptions of the failure decided it'
 
 
+def log_without_measurements(inputs: dict[str, Any]) -> bool:
+    """Whether the Layer3 Log of the call has records but no radio of it."""
+    return bool(_number(inputs.get('l3_no_measurements'))) and all(
+        _number(inputs.get(key)) is None for key in ('l3_lte_rsrp_end', 'l3_nr_rsrp_end'))
+
+
 def evaluate(compiled: list[dict[str, Any]], call: Any, inputs: dict[str, Any]) -> dict[str, str] | None:
     """The result of the first rule of the service of the call whose conditions hold, with the evidence; None when no
     rule takes the call."""
@@ -1551,6 +1594,8 @@ def evaluate(compiled: list[dict[str, Any]], call: Any, inputs: dict[str, Any]) 
                 lines.append(str(inputs[NETWORK_NOTE]))
             if inputs.get(L3_NOTE) and read & {*L3_INPUTS, *SIDE_INPUTS}:
                 lines.append(str(inputs[L3_NOTE]))
+            if log_without_measurements(inputs):
+                lines.append('Layer3 Logs: no measurements for this call; its cause is read from the CDR.')
             # What the tests around show and the confidence of the result, for every result (kept whole: the lines
             # before them are shortened when the evidence is too long).
             result = entry['result']

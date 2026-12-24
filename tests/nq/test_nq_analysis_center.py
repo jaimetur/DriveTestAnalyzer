@@ -2051,6 +2051,12 @@ def test_the_progress_view_counts_the_statuses_the_rules_set(client, tmp_path):
     progress = client.post('/api/non-qualified-calls/progress', json={'filters': {}, 'granularity': 'week'}).json()
     assert progress['summary']['open'] == progress['periods'][-1]['queued_backlog'] == len(calls) - 1
     assert sum(period['requeued'] for period in progress['periods']) == 1
+    # The activity counts the calls analysed as the workload does: not the one taken up again, and once when analysed again.
+    counted = lambda: (sum(row['analysed'] for row in progress['activity']), sum(row['analysed'] for row in progress['analysts']))
+    assert counted() == (1, 1)
+    patch(client, calls['0xB2'], {'fields': {'implementation_status': 'Under evaluation'}})
+    progress = client.post('/api/non-qualified-calls/progress', json={'filters': {}, 'granularity': 'week'}).json()
+    assert counted() == (2, 2) and sum(period['analysed'] for period in progress['periods']) == 3
 
 
 def test_the_default_rules_go_from_the_end_of_the_pipeline_and_invalid_analyses_are_invalidated(client, tmp_path):

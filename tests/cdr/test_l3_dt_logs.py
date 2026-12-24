@@ -389,7 +389,7 @@ def test_the_rules_of_a_workspace_take_the_rules_of_the_logs_and_keep_those_chan
     repository = Repository(rules)
     added = nq_dta_rca.add_new_default_rules(repository, 4)
     renewed = nq_dta_rca.renew_changed_default_rules(repository, 4)
-    assert len(added) == 13 and 'Radio link failure' in renewed and 'Handover failure' not in renewed
+    assert len(added) == 12 and 'Radio link failure' in renewed and 'Handover failure' not in renewed
     stored = {rule['key']: rule for rule in nq_dta_rca.load_rules(repository)}
     assert any(condition['input'] == 'l3_signalling' for condition in stored['radio-link']['conditions'])
     assert stored['handover']['conditions'] == [{'input': 'failure_text', 'op': 'contains', 'value': 'handover, ho'}]

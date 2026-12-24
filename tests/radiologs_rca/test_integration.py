@@ -290,6 +290,32 @@ def test_the_failed_days_are_tried_again_once_a_day():
     assert pending('2026-12-09T09:00:00') == []
 
 
+def test_the_imsi_kept_as_a_decimal_finds_its_log():
+    import importlib.util
+    import pandas as pd
+    from datetime import datetime
+    from src.modules.radiologs_rca_integration import cdr_export, local_runner
+
+    frame = cdr_export._whole_imsis(pd.DataFrame({'IMSI': [234150000000002.0, None], 'IMSI_A': ['234150000000001.0', '234150000000010']}))
+    assert list(frame['IMSI']) == ['234150000000002', ''] and list(frame['IMSI_A']) == ['234150000000001', '234150000000010']
+    # The pipeline too: pandas reads the column as decimals when a session has no IMSI.
+    folder = local_runner.package_logic()
+    spec = importlib.util.spec_from_file_location('rca_pipeline_under_test', folder / 'radiologs_rca_cdr_pipeline.py')
+    pipeline = importlib.util.module_from_spec(spec)
+    import sys
+    sys.path.insert(0, str(folder))
+    try:
+        spec.loader.exec_module(pipeline)
+    finally:
+        sys.path.remove(str(folder))
+    start, end = datetime(2026, 11, 25, 10), datetime(2026, 11, 25, 11)
+    index = {'234150000000002': [{'mf_basename': 'x-S.mf', 'sqc_path': 'a.sqc', 'sqz_name': 'a.sqz', 'data_start': start, 'data_end': end}]}
+    sessions = pd.DataFrame({'JOIN_ID': ['0x1', '0x2'], 'IMSI': [234150000000002.0, None], 'Call_Status': ['Failed', 'Failed'],
+                             'Call_Start_Time': [pd.Timestamp(start)] * 2, 'Call_End_Time': [pd.Timestamp(end)] * 2})
+    matched, missing = pipeline.correlate_data_with_logs(sessions, index)
+    assert list(matched['JOIN_ID']) == ['0x1'] and list(missing['JOIN_ID']) == ['0x2']
+
+
 def test_the_imported_data_of_chosen_days_is_deleted_and_imported_again(client, tmp_path):
     login(client)
     root = tmp_path / 'radiologs-rca'

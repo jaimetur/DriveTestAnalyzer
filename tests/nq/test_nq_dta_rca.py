@@ -338,7 +338,7 @@ def test_the_catalog_keeps_the_values_the_rules_give(client, tmp_path):
     assert refused.json()['detail'] == (f'The Root Category "Radio Link Quality" is given by the DT Analyzer RCA rules "{rules[0]}", '
                                         f'"{rules[1]}", "{rules[2]}" and {len(rules) - 3} more; change those rules first to rename it.')
     refused = put(domains=[item for item in base['domains'] if item['name'] != 'Device'])
-    assert refused.status_code == 400 and refused.json()['detail'].startswith('The domain "Device" is given by the DT Analyzer RCA rules ')
+    assert refused.status_code == 400 and refused.json()['detail'].startswith('The domain "Device" is given by the DT Analyzer RCA rule ')
     # Also when the rule is disabled.
     nq_dta_rca.save_rules(core.repository, [dict(rule, enabled=rule['key'] != 'device') for rule in nq_dta_rca.load_rules(core.repository)], 'super')
     refused = put(causes=[item for item in base['causes'] if item['name'] != 'Device or test setup'])
@@ -722,7 +722,7 @@ def test_workspaces_with_rules_of_their_own_take_the_new_default_rules_and_catal
     keys = [rule['key'] for rule in nq_dta_rca.load_rules(core.repository)]
     # Its own rule stays first; each new rule follows the default rule before it.
     assert keys[0] == 'mine' and set(added) <= set(keys)
-    assert keys[keys.index('l3-no-measurements') + 1:keys.index('l3-no-measurements') + 3] == ['core-resources', 'access-rejected']
+    assert keys[keys.index('device') + 1:keys.index('device') + 3] == ['core-resources', 'access-rejected']
     assert keys[keys.index('timeout') + 1:keys.index('timeout') + 3] == ['nr-cell-load', 'cell-load']
     root = nq.list_root_causes(core.repository)
     causes = {item['name']: item for item in root['causes']}
@@ -897,7 +897,7 @@ def test_workspaces_with_rules_of_their_own_take_the_radio_of_the_sides_in_the_d
     gsm = [rule['key'] for rule in former].index('session-in-gsm') + 1
     former[gsm:gsm] = network
     identity = former.pop([rule['key'] for rule in former].index('subscriber-identity'))
-    former.insert([rule['key'] for rule in former].index('l3-no-measurements') + 1, identity)
+    former.insert([rule['key'] for rule in former].index('device') + 1, identity)
     assert [rule['key'] for rule in former] != keys
     core.repository.set_workspace_state(nq_dta_rca.RULES_STATE_KEY, json.dumps(former))
     core.repository.set_workspace_state(nq.ANALYSIS_CENTER_V45_STATE_KEY, '')
@@ -1093,3 +1093,32 @@ def test_every_call_is_calculated_again_after_the_request_and_once(tmp_path, mon
     wait_until_idle()
     nq._dta_ready(repository)
     assert len(calls) == 2 and not nq._dta_calculating and events[1][0] == 'nq_dta_rca_failed' and 'no room left' in events[1][1]
+
+
+def no_measurements_rule(**changes):
+    conditions, category, cause = nq_dta_rca.REMOVED_RULES[14]['l3-no-measurements']
+    return {'key': 'l3-no-measurements', 'name': 'No measurements in the drivetest log', 'enabled': True, 'services': [], 'match': 'all',
+            'conditions': [{'input': key, 'op': op, 'value': value} for key, op, value in conditions], 'category': category,
+            'cause': cause, 'technology': '', **changes}
+
+
+def test_a_log_without_measurements_is_no_root_cause_the_cdr_tells_it():
+    call = {'service': 'data', 'result': 'Failed'}
+    empty_log = {'l3_no_measurements': 1}
+    found = evaluate(call, {'lte_rsrp': -118.0, 'lte_sinr': 4.0, **empty_log})
+    assert found['category'] == 'Coverage' and 'no measurements for this call' in found['evidence']
+    # Nothing known of the call: not identified, not the device.
+    assert evaluate(call, empty_log)['rule_key'] == 'not-identified'
+    assert 'no measurements for this call' not in evaluate(call, {**empty_log, 'l3_lte_rsrp_end': -118.0})['evidence']
+
+
+def test_workspaces_with_rules_of_their_own_lose_the_rule_of_the_logs_without_measurements(client, tmp_path):
+    setup_calls(client, tmp_path)
+    for rule, kept in ((no_measurements_rule(), False), (no_measurements_rule(cause='Device or test setup'), True)):
+        rules = nq_dta_rca.default_rules()
+        core.repository.set_workspace_state(nq_dta_rca.RULES_STATE_KEY, json.dumps([*rules[:1], rule, *rules[1:]]))
+        core.repository.set_workspace_state(nq.ANALYSIS_CENTER_V62_STATE_KEY, '')
+        core.repository.set_workspace_state(nq.SCHEMA_STATE_KEY, '')
+        nq.ensure_nq_tables(core.repository)
+        keys = [item['key'] for item in nq_dta_rca.load_rules(core.repository)]
+        assert ('l3-no-measurements' in keys) is kept and len(keys) == len(rules) + kept

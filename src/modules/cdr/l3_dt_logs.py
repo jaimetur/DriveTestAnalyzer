@@ -1092,7 +1092,7 @@ def map_checks(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
         if evidence.get('no_measurements') and evidence.get('lte_rsrp_end') is None and evidence.get('nr_rsrp_end') is None:
             add('l3_no_measurements', 'warn', f'No measurements in the log{who}',
-                'The drivetest log of the session has records without measurements and no radio: check the device and its logging.', ue)
+                'No radio measurements of this session were found in the drivetest logs: read its cause in the CDR.', ue)
         scg = first(r'SCG Failure')
         if scg:
             add('l3_scg', 'bad', f'SCG failure{who}', f"{scg['name']} {_shown_number(scg['before_s'])} s before the end"

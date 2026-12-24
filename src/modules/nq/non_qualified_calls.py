@@ -422,12 +422,13 @@ DTA_ERICSSON_STATE_KEY = 'nq_dta_rca_ericsson'
 DTA_ERICSSON_MAX_PENDING = 900
 # Set once the tables and columns of this version exist, so the requests check the schema without writing.
 SCHEMA_STATE_KEY = 'nq_calls_schema'
-SCHEMA_VERSION = '2026-12-18.2'
+SCHEMA_VERSION = '2026-12-24.1'
 ANALYSIS_CENTER_V60_STATE_KEY = 'nq_analysis_center_v60'
 # Tunnel Issue is a Root Cause of Coverage, not of Session & Mobility Management (ticket #283): the catalog of each
 # workspace that still had it there, its calls, their Initial Classification, the DT Analyzer RCA rules, the saved filters
 # and the reviewed equivalences follow once (nq_catalog.MOVED_CAUSES); what they had is kept in NQ_ROOT_MIGRATION_TABLE.
 ANALYSIS_CENTER_V61_STATE_KEY = 'nq_analysis_center_v61'
+ANALYSIS_CENTER_V62_STATE_KEY = 'nq_analysis_center_v62'
 # Set once the calls removed in a newer CDR were worked out for the calls indexed before them (ticket #211).
 REMOVED_STATE_KEY = 'nq_removed_calls'
 # Indexed call fields that the suggestion rule can read, with their labels.
@@ -1213,6 +1214,9 @@ def ensure_nq_tables(task_repository: Any) -> None:
     if not task_repository.get_workspace_state(ANALYSIS_CENTER_V61_STATE_KEY):
         _upgrade_root_catalog_v61(task_repository)
         task_repository.set_workspace_state(ANALYSIS_CENTER_V61_STATE_KEY, '1')
+    if not task_repository.get_workspace_state(ANALYSIS_CENTER_V62_STATE_KEY):
+        nq_dta_rca.remove_default_rules(task_repository, 14)
+        task_repository.set_workspace_state(ANALYSIS_CENTER_V62_STATE_KEY, '1')
     task_repository.set_workspace_state(SCHEMA_STATE_KEY, SCHEMA_VERSION)
 
 
@@ -7849,6 +7853,9 @@ def _progress_of(calls: list[Any], history: list[Any], comments: list[Any], opti
     # When each analysed call was analysed, and what its changes add to the calls not analysed (−1 as it is analysed, +1
     # as it goes back to its queue).
     analysed_at: dict[str, datetime] = {}
+    # Who analysed and closed each call, the last time: each call counts once for its user, as in the workload.
+    analysed_by: dict[str, dict[str, int]] = {}
+    closed_by: dict[str, dict[str, int]] = {}
     moved: dict[str, int] = {}
     timeline: dict[str, dict[str, Any]] = {}
 
@@ -7903,21 +7910,26 @@ def _progress_of(calls: list[Any], history: list[Any], comments: list[Any], opti
         # Analysed: the call moved past its analysis by the change of the user. (Told by its changes so far, not by the old
         # value of each one: some calls have the same move recorded twice, and it counts once.)
         if new_value.casefold() in analysed_names and key not in analysed_at:
-            user['analysed'] += 1
+            analysed_by[key] = user
             target['analysed'] += 1
             analysed_at[key] = moment
             moved[key] = moved.get(key, 0) - 1
         elif new_value.casefold() not in analysed_names and key in analysed_at:
             target['requeued'] += 1
             analysed_at.pop(key)
+            analysed_by.pop(key)
             moved[key] = moved.get(key, 0) + 1
         if new_value.casefold() in closed_names and old_value.casefold() not in closed_names:
             target['closed'] += 1
-            user['closed'] += 1
+            closed_by[key] = user
             closed_at[key] = moment
         elif old_value.casefold() in closed_names and new_value.casefold() not in closed_names:
             target['reopened'] += 1
             closed_at.pop(key, None)
+            closed_by.pop(key, None)
+    for name, users in (('analysed', analysed_by), ('closed', closed_by)):
+        for user in users.values():
+            user[name] += 1
     for row in comments:
         moment = _parse_time(row['created_at'])
         follow_up(str(row['call_key']), moment)

@@ -19,6 +19,8 @@ import pandas as pd
 
 VOICE_FILE = 'DT-Analyzer Voice CDR.csv'
 DATA_FILE = 'DT-Analyzer Data CDR.csv'
+# Changed when the same CDRs are written in another way, so they are written again.
+EXPORT_VERSION = 2
 STAGE_RANK = {'final': 0, 'weekly': 1, 'daily': 2}
 VOICE = {
     'status': 'Call_Status', 'failed': {'failed', 'dropped'},
@@ -65,7 +67,7 @@ def _rows(task_repository: Any, dataset_id: int, kind: str, spec: dict[str, Any]
     frame = frame[frame[spec['status']].astype(str).str.strip().str.casefold().isin(spec['failed'])]
     if campaigns and 'Campaign' in frame.columns:
         frame = frame[frame['Campaign'].astype(str).str.casefold().isin(campaigns)]
-    return _uniform_times(frame)
+    return _whole_imsis(_uniform_times(frame))
 
 
 TIME_COLUMNS = ('Call_Start_Time', 'Call_End_Time', 'Test_Start_Time', 'Test_End_Time')
@@ -82,6 +84,18 @@ def _uniform_times(frame: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
+def _whole_imsis(frame: pd.DataFrame) -> pd.DataFrame:
+    """The IMSIs as whole numbers: a CDR keeping them as decimals wrote 234…0.0, which no logfile has, so its sessions
+    were left without their log (ticket #308)."""
+    for name in ('IMSI', 'IMSI_A', 'IMSI_B'):
+        if name in frame.columns:
+            values = frame[name]
+            if pd.api.types.is_float_dtype(values):
+                values = values.astype('Int64')
+            frame[name] = values.astype('string').str.strip().str.replace(r'\.0+$', '', regex=True).fillna('')
+    return frame
+
+
 def signature(task_repository: Any, campaigns: Iterable[str] = ()) -> str:
     """What the failed calls depend on: the combined Voice and Data CDRs, their copies and the chosen campaigns."""
     from src.modules.cdr import cdr_store
@@ -89,7 +103,7 @@ def signature(task_repository: Any, campaigns: Iterable[str] = ()) -> str:
 
     root = cdr_store.store_root(task_repository.db_path)
     combined = combined_dataset_ids(task_repository)
-    parts: list[Any] = [sorted({str(item).casefold() for item in campaigns if str(item).strip()})]
+    parts: list[Any] = [EXPORT_VERSION, sorted({str(item).casefold() for item in campaigns if str(item).strip()})]
     for row in task_repository.list_datasets():
         kind = str(row['dataset_kind'] or '').casefold()
         if kind not in ('voice', 'data') or row['status'] != 'ready' or int(row['id']) not in combined:

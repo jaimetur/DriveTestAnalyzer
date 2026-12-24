@@ -356,7 +356,7 @@ def correlate_calls_with_logs(failed_calls: pd.DataFrame, imsi_index: dict,
     """
     def find_mf_for_imsi_time(imsi, call_start, call_end):
         """Find the .mf file that covers the given IMSI and time range."""
-        imsi_str = str(imsi).strip() if pd.notna(imsi) else None
+        imsi_str = str(imsi).strip().removesuffix('.0') if pd.notna(imsi) else None
         if not imsi_str or imsi_str not in imsi_index:
             return None
         for entry in imsi_index[imsi_str]:
@@ -496,7 +496,7 @@ def correlate_data_with_logs(failed_sessions: pd.DataFrame, imsi_index: dict) ->
     missing_df holds sessions with no matching .mf (SQC gap).
     """
     def find_mf_for_imsi_time(imsi, s, e):
-        imsi_str = str(imsi).strip() if pd.notna(imsi) else None
+        imsi_str = str(imsi).strip().removesuffix('.0') if pd.notna(imsi) else None
         if not imsi_str or imsi_str not in imsi_index:
             return None, None
         best = None
