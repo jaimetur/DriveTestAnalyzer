@@ -243,6 +243,15 @@
     });
   }
 
+  // The SVG a copy is drawn through, at the size of the image so the text stays sharp in every browser. (Not in Safari and
+  // on the iPhone: they leave out of that enlargement what has a transform, such as an upright text, which they draw small
+  // and out of its place. There the SVG has the size of the page and the canvas enlarges it, as sharp.)
+  const enlargedByCanvas = Boolean(window.CSS?.supports?.('font', '-apple-system-body'));
+  function svgStart(width, height, imageWidth, imageHeight) {
+    const size = enlargedByCanvas ? [width, height] : [imageWidth, imageHeight];
+    return `<svg xmlns="${SVG_NS}" width="${size[0]}" height="${size[1]}" preserveAspectRatio="none" viewBox="0 0 ${width} ${height}">`;
+  }
+
   // Text inside a rasterised foreignObject can wrap differently from the measuring iframe.
   // Probe the end of long panels at the final pixel scale, reading only a narrow strip.
   async function panelImageHeight(holder, width, height, imageWidth, imageHeight) {
@@ -250,14 +259,14 @@
     marker.style.cssText = 'display:block;clear:both;width:100%;height:12px;background:rgb(17,251,109)';
     holder.append(marker);
     try {
-      const probe = `<svg xmlns="${SVG_NS}" width="${imageWidth}" height="${imageHeight}" preserveAspectRatio="none" viewBox="0 0 ${width} ${height}">`
+      const probe = svgStart(width, height, imageWidth, imageHeight)
         + `<foreignObject width="${width}" height="${height}">${new XMLSerializer().serializeToString(holder)}</foreignObject></svg>`;
       const image = await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(probe)}`);
       const strip = document.createElement('canvas');
       strip.width = 1;
       strip.height = imageHeight;
       const ctx = strip.getContext('2d');
-      ctx.drawImage(image, -Math.floor(imageWidth / 2), 0);
+      ctx.drawImage(image, -Math.floor(imageWidth / 2), 0, imageWidth, imageHeight);
       const pixels = ctx.getImageData(0, 0, 1, imageHeight).data;
       let first = null;
       for (let y = imageHeight - 1; y >= 0; y--) {
@@ -345,8 +354,7 @@
       extra *= 2;
     }
     const colors = backdrop(element);
-    // Drawn at the size of the image, so the text stays sharp in every browser.
-    const svg = `<svg xmlns="${SVG_NS}" width="${imageWidth}" height="${imageHeight}" preserveAspectRatio="none" viewBox="0 0 ${width} ${height}">`
+    const svg = svgStart(width, height, imageWidth, imageHeight)
       + colors.map(color => `<rect width="100%" height="100%" fill="${color}"/>`).join('')
       + `<foreignObject x="0" y="0" width="${width}" height="${height}">${new XMLSerializer().serializeToString(holder)}</foreignObject></svg>`;
     const image = await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);

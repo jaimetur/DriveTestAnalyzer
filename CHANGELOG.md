@@ -34,6 +34,7 @@
 - **Panels of NQ Calls on phones:** the **Filtered Calls** and **In Queues** badges stand in a line of their own below the title of each panel, which they covered, and both have the same look on every screen, **In Queues** in amber ([ticket #305](https://108.132.147.165:8443/tickets/305)).
 - **Status filter Not Attended in NQ Calls:** it shows those calls, not every call; so do the root causes whose name starts with *Not* ([ticket #307](https://108.132.147.165:8443/tickets/307)).
 - **Logs of the Data sessions in RadioLogs RCA:** the pipeline of the server finds the drivetest log of the failed Data sessions, which it never did, so they get their Layer3 Logs and root cause; the days already done are processed again ([ticket #308](https://108.132.147.165:8443/tickets/308)).
+- **Panel screenshots and downloads on the iPhone and Safari:** upright texts, such as the column names of the table of an RCA against the analysts, are in the image ([ticket #313](https://108.132.147.165:8443/tickets/313)).
 
 #### 📚 Documentation:
 
