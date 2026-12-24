@@ -11051,7 +11051,7 @@ def server_hours() -> list[dict[str, Any]]:
     for sample in samples:
         of_hour[sample['minute'][:13]].append(sample)
         hour = hours.setdefault(sample['minute'][:13], {'hour': sample['minute'][:13].replace('T', ' ') + ':00', 'requests': 0,
-                                                         'errors': 0, 'automatic': None, 'automatic_errors': 0, 'automatic_jobs': 0, 'visitors': None, 'cpu': None, 'memory': None,
+                                                         'errors': 0, 'automatic_jobs': None, 'visitors': None, 'cpu': None, 'memory': None,
                                                          'disk': None, 'wait': None, 'users': None, 'samples': 0, 'typed': 0, 'with_actions': 0,
                                                          'groups': {group: {'requests': None, 'p95': None, 'p99': None, 'max': None} for group in alarms.GROUPS}})
         requests = sample.get('requests') or {}
@@ -11059,12 +11059,10 @@ def server_hours() -> list[dict[str, Any]]:
         hour['with_actions'] += 'actions' in sample
         hour['requests'] += int(requests.get('count') or 0)
         hour['errors'] += int(requests.get('errors') or 0)
-        # (The samples kept before they were told apart have none: their requests are of both.)
+        # The background jobs the server started by itself. (The samples kept before they were told apart have none.)
         automatic = sample.get('automatic')
         if automatic:
-            hour['automatic'] = (hour['automatic'] or 0) + int(automatic.get('count') or 0)
-            hour['automatic_errors'] += int(automatic.get('errors') or 0)
-            hour['automatic_jobs'] += int(automatic.get('jobs') or 0)
+            hour['automatic_jobs'] = (hour['automatic_jobs'] or 0) + int(automatic.get('jobs') or 0)
         # (The samples kept before the visitors were told apart have them among the requests of the users.)
         if sample.get('visitors'):
             hour['visitors'] = (hour['visitors'] or 0) + int(sample['visitors'].get('count') or 0)
@@ -11087,10 +11085,8 @@ def server_hours() -> list[dict[str, Any]]:
     policy = alarms.policy(repository)
     # (The requests of a sample are those of the 5 minutes before it: each request is in 5 samples in a row.)
     by_hour = [dict(hour, requests=round(hour['requests'] / alarms.WINDOW_MINUTES), errors=round(hour['errors'] / alarms.WINDOW_MINUTES),
-                    automatic=None if hour['automatic'] is None else round(hour['automatic'] / alarms.WINDOW_MINUTES),
                     visitors=None if hour['visitors'] is None else max(min(1, hour['visitors']), round(hour['visitors'] / alarms.WINDOW_MINUTES)),
-                    automatic_errors=round(hour['automatic_errors'] / alarms.WINDOW_MINUTES),
-                    automatic_jobs=round(hour['automatic_jobs'] / alarms.WINDOW_MINUTES),
+                    automatic_jobs=None if hour['automatic_jobs'] is None else max(min(1, hour['automatic_jobs']), round(hour['automatic_jobs'] / alarms.WINDOW_MINUTES)),
                     groups={group: {**row, 'requests': None if row['requests'] is None else max(min(1, row['requests']), round(row['requests'] / alarms.WINDOW_MINUTES))}
                             for group, row in hour['groups'].items()})
                for _, hour in sorted(hours.items(), reverse=True)]
@@ -11111,7 +11107,7 @@ def server_hours() -> list[dict[str, Any]]:
                 its = found.get(group) or {'count': 0}
                 row.update(shown=its['count'], **user_actions.times(its))
         hour['shown'] = sum(row['shown'] or 0 for row in hour['groups'].values()) if hour['by_action'] else hour['requests']
-    most = {key: max((hour[key] or 0 for hour in by_hour), default=0) for key in ('automatic', 'users')}
+    most = {key: max((hour[key] or 0 for hour in by_hour), default=0) for key in ('automatic_jobs', 'visits', 'users')}
 
     def share(value: int | None, others: Iterable[int | None]) -> int:
         busiest = max((other or 0 for other in others), default=0)
@@ -11122,9 +11118,7 @@ def server_hours() -> list[dict[str, Any]]:
         hour['shares'] = {key: round(100 * (hour[key] or 0) / most[key]) if most[key] else 0 for key in most}
         # (The actions against those of the busiest hour, the requests of the hours of before against theirs.)
         alike = [other for other in by_hour if other['by_action'] == hour['by_action']]
-        hour['shares'].update(shown=share(hour['shown'], (other['shown'] for other in alike)),
-                              visitors=share(hour['visits'], (other['visits'] for other in alike)) if hour['by_action']
-                              else share(hour['visitors'], (other['visitors'] for other in alike)))
+        hour['shares'].update(shown=share(hour['shown'], (other['shown'] for other in alike)))
         for group, row in hour['groups'].items():
             row['share'] = share(row['shown'], (other['groups'][group]['shown'] for other in alike))
         hour['day'] = datetime.fromisoformat(hour['hour']).strftime('%d %b').lstrip('0')

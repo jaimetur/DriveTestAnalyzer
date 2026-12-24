@@ -231,7 +231,7 @@ Select the bar to open its panel (a sheet from the bottom on phones, which keeps
         - **Launched by a user** (a PPT, a report, a scoring, a CDR processed, a backup…): it counts in **Calculations** or **Heavy work** with the time it worked, once it ends. Until then it is only in the cards above, so **Heavy work** can say *No requests* while a PPT is being generated. The request that launched it counts in **Interactions**.
         - **Started by the server** (its schedules, the reports it [prepares in advance](reporting.md), its upkeep): it counts among the automatic requests, with the number of jobs in brackets.
         - **Waiting time:** the time a job waited for its turn is not in these times; Last 24 Hours has it in **Job wait**.
-    - **Open Last 24 Hours** (admins and super-admins; the response times of the bar open it too): the table of Super Admin › [Alarms](super-admin.md#alarms) in a dialog of its own, with the [user actions](super-admin.md#alarms) and response times of each type, the errors, automatic requests, visits, CPU, memory, disk, job waits and users of each hour, each in the colour of its level.
+    - **Open Last 24 Hours** (admins and super-admins; the response times of the bar open it too): the table of Super Admin › [Alarms](super-admin.md#alarms) in a dialog of its own, with the [user actions](super-admin.md#alarms) and response times of each type, the errors, automatic jobs, anonymous visits, CPU, memory, disk, job waits and users of each hour, each in the colour of its level.
 
 Every line of the panel stays on one line, on phones too: what does not fit ends in an ellipsis, with the whole text over it.
 

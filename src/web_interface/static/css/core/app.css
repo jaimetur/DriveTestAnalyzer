@@ -7154,7 +7154,6 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .server-alarms-history thead .server-hour-type.is-analytical { background: #7c4fc4; } .server-alarms-history thead .server-hour-type.is-heavy { background: #b45f06; }
 .server-hour-type small { display: block; font-size: .7rem; font-weight: 500; letter-spacing: 0; text-transform: none; opacity: .9; }
 .server-alarms-history td.is-first-of-type { padding-left: 5px; }
-.server-hour-jobs { float: left; margin-right: .5rem; font-size: .7rem; font-weight: 500; line-height: inherit; white-space: nowrap; }
 .server-alarms-history tbody tr:not(.server-hour-before) th { padding: .2rem .5rem; border-radius: 7px; background: #e6edf2; color: #10314a; font-size: .82rem; letter-spacing: 0; text-transform: none; white-space: nowrap; }
 .server-alarms-history tbody th small { margin-left: .35rem; color: #5b6b7a; font-size: .7rem; font-weight: 500; }
 .server-hour-before th { background: none; } .server-hour-before td { padding: .5rem .5rem .25rem; color: #5b6b7a; font-size: .78rem; font-weight: 600; }

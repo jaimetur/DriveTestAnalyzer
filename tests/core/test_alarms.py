@@ -536,11 +536,11 @@ def test_the_automatic_routes_exist():
     assert core.request_metrics.AUTOMATIC_ROUTES <= routes, core.request_metrics.AUTOMATIC_ROUTES - routes
 
 
-def test_the_hours_show_the_automatic_requests_apart(client):
+def test_the_hours_show_the_automatic_jobs_apart(client):
     clear_alarms()
     try:
         figures = busy(count=50, p95_ms=300, p99_ms=900)
-        figures['requests']['automatic'] = {'count': 5000, 'errors': 0}
+        figures['requests']['automatic'] = {'count': 5000, 'errors': 0, 'jobs': 60}
         figures['requests']['visitors'] = {'count': 35}
         figures['requests']['groups'] = {'interactive': {'count': 52, 'p95_ms': 300, 'p99_ms': 900, 'histogram': [0.0] * (len(request_metrics.BUCKETS_MS) + 1)},
                                          'analytical': {'count': 2, 'p95_ms': 31000, 'p99_ms': 31000, 'histogram': [0.0] * (len(request_metrics.BUCKETS_MS) + 1)},
@@ -548,15 +548,16 @@ def test_the_hours_show_the_automatic_requests_apart(client):
         alarms.check(core.repository, figures)
         hour = core.server_hours()[0]
         # (The requests of an hour are the sum of its three types, as they show.)
-        assert (hour['requests'], hour['automatic']) == (sum(row['requests'] for row in hour['groups'].values()), 1000) == (11, 1000)
-        assert (hour['visitors'], hour['shares']['visitors']) == (7, 100)
+        assert (hour['requests'], hour['automatic_jobs']) == (sum(row['requests'] for row in hour['groups'].values()), 12) == (11, 12)
+        # (The visits were not counted yet: their requests are not shown as visits.)
+        assert (hour['visitors'], hour['visits'], hour['shares']['visits']) == (7, None, 0)
         # (Two calculations of the 5 minutes of the sample: less than one a minute, still one.)
         assert {name: (row['requests'], row['p95']) for name, row in hour['groups'].items()} == {
             'interactive': (10, 300), 'analytical': (1, 31000), 'heavy': (0, None)}
         assert (hour['levels']['interactive_p95'], hour['levels']['analytical_p95'], hour['levels']['heavy_p95']) == ('goal', 'warning', '')
         login(client)
         table = client.get('/api/server-status/last-24-hours').text
-        assert '>Visits</th>' in table and 'user actions were not counted yet' in table and 'is-automatic' in table and 'server-hour-type is-analytical' in table and 'server-hour-figure is-warning">31.0 s<' in table
+        assert 'Automatic<br>Jobs</th>' in table and 'Anonymous<br>Visits</th>' in table and 'user actions were not counted yet' in table and 'is-automatic' in table and 'server-hour-type is-analytical' in table and 'server-hour-figure is-warning">31.0 s<' in table
     finally:
         clear_alarms()
 
