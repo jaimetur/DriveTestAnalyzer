@@ -4251,6 +4251,21 @@ document.querySelectorAll('.collapsible-panel').forEach((panel) => {
   panel.addEventListener('toggle', updateChip);
 });
 
+// The i beside the title of a panel unfolds (or folds) what the panel does, without folding the panel; a folded panel opens.
+document.querySelectorAll('[data-panel-info]').forEach((button) => {
+  button.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const about = document.getElementById(button.dataset.panelInfo);
+    if (!about) return;
+    const panel = button.closest('details');
+    const wasFolded = Boolean(panel && !panel.open);
+    if (wasFolded) panel.open = true;
+    about.hidden = !wasFolded && !about.hidden;
+    button.setAttribute('aria-expanded', String(!about.hidden));
+  });
+});
+
 (() => {
   const workspaceSwitchers = document.querySelectorAll('.topnav-workspace-switcher');
   if (!workspaceSwitchers.length) return;

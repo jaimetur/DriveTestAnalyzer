@@ -59,7 +59,7 @@ The second version of the logic, **V1.2**, also says why a call has no radio roo
 
 ## The RadioLogs RCA panel
 
-**Workspace Config → RadioLogs RCA** shows, from the top: the **RCA Logic** card (the version the workspace runs and **Open RCA Logic Editor**), the **days** of the pipeline, **Technical Details**, **Runs Of The Source**, **Runs Imported** and the **Settings**. Its header says where the runs come from (**Off**, **Remote server** or **In this server**) and when they were last checked.
+**Workspace Config → RadioLogs RCA** shows, from the top: the **RCA Logic** card (the version the workspace runs and **Open RCA Logic Editor**), the **days** of the pipeline, **Technical Details**, **Runs Of The Source**, **Runs Imported** and the **Settings**. Its header says where the runs come from (**Off**, **Remote server** or **In this server**) and when they were last checked; the **i** beside its title unfolds what the panel does.
 
 ### Days
 

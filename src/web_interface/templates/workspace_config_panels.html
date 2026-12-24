@@ -766,13 +766,15 @@
   {% if user and (rl_admin or radiologs_rca_logic_editor) %}
   <details id="radiologs-rca" class="panel collapsible-panel radiologs-rca-panel" open data-panel-state-key="workspace-config:radiologs-rca" data-radiologs-rca>
     <summary class="collapsible-summary">
-      <div><p class="eyebrow">External Pipelines</p><h2>RadioLogs RCA</h2></div>
+      <div><p class="eyebrow">External Pipelines</p><h2>RadioLogs RCA{% if active_workspace %} <button type="button" class="panel-info-button" data-panel-info="radiologs-rca-about" aria-expanded="false" aria-controls="radiologs-rca-about" aria-label="About RadioLogs RCA" title="Show what this panel does">i</button>{% endif %}</h2></div>
       {% if active_workspace %}<span class="pill">{{ {'off': 'Off', 'remote': 'Remote server', 'local': 'In this server'}[workspace_radiologs_rca.mode] }}{% if workspace_radiologs_rca.mode != 'off' and workspace_radiologs_rca_state.checked_at %} · checked {{ workspace_radiologs_rca_state.checked_at[11:16] }}{% endif %}</span>{% endif %}
       <span class="collapse-chip">Collapse</span>
     </summary>
     <div class="collapsible-panel-body">
       {% if active_workspace %}
       {% set wl = workspace_radiologs_rca %}
+      {# What the panel does, folded until the i of its title is pressed. #}
+      <div class="panel-info" id="radiologs-rca-about" hidden>
       <p class="lede">The team's RCA pipeline (RadioLogs RCA) for this workspace: where its runs come from, the server of its drive test logs and what it imports. Their <strong>RadioLogs RCA results</strong> go to Non-Qualified Calls (by JOIN_ID, the latest run of each call wins) and their <strong>Layer3 Logs</strong> to a dataset per campaign, where a day imported again replaces the one before. The admins and super-admins set it up; whoever has access to the RCA Logic also sees its days and its RCA Logic.</p>
       {% if rl_admin %}
       <ul class="table-help so-help">
@@ -781,6 +783,7 @@
         <li><strong>Passwords:</strong> stored encrypted with a key of this server and never shown; leave a password empty to keep the saved one. A workspace moved to another server needs its passwords again there.</li>
       </ul>
       {% endif %}
+      </div>
       {# The RCA logic of RadioLogs RCA: its versions, compared and edited (a card of its own, always in sight). #}
       <div class="rlogic-card">
         <div class="rlogic-card-text">
