@@ -3427,11 +3427,14 @@
     const table = $('nq-sources-matrix');
     const head = node('thead');
     const headRow = node('tr');
-    // (On phones the corner is two short lines and the names of the columns are upright, so that the whole table fits.)
+    // (On phones the corner is two short lines, each beside what it names, and the names of the columns are upright, so that
+    // the whole table fits.)
     const corner = node('th');
+    const names = node('span', '', 'nq-matrix-corner');
     const across = node('span', 'Analysts');
     across.append(node('span', ' Classification', 'nq-matrix-wide'), ' →');
-    corner.append(node('span', `${MATRIX_SOURCES[source]} ↓`), node('span', ' · ', 'nq-matrix-wide'), across);
+    names.append(node('span', `${MATRIX_SOURCES[source]} ↓`), node('span', ' · ', 'nq-matrix-wide'), across);
+    corner.append(names);
     headRow.append(corner);
     matrix.columns.forEach((column) => {
       const name = node('th');

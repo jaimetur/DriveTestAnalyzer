@@ -1145,8 +1145,7 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
   .nq-sources-panel .nq-matrix thead th .nq-matrix-wide { display: none !important; }
   .nq-sources-panel .nq-matrix thead th { position: static; padding: 6px 0; vertical-align: bottom; }
   .nq-sources-panel .nq-matrix thead th:first-child { width: 5.3rem; padding: 6px 4px; font-size: .6rem; white-space: normal; }
-  .nq-sources-panel .nq-matrix thead th:first-child > span { display: block; }
-  .nq-sources-panel .nq-matrix thead th:first-child > span:last-child { margin-top: .7rem; }
+  .nq-sources-panel .nq-matrix-corner { display: flex; flex-direction: column-reverse; gap: .7rem; }
   .nq-sources-panel .nq-matrix thead th:not(:first-child) > span { display: block; margin: 0 auto; writing-mode: vertical-rl; transform: rotate(180deg); font-size: .66rem; letter-spacing: 0; line-height: 1.1; text-align: left; text-transform: none; white-space: nowrap; }
   .nq-sources-panel .nq-matrix tbody th:first-child { position: static; padding: 4px; background: #fbeef3; box-shadow: none; font-size: .66rem; line-height: 1.15; vertical-align: middle; white-space: normal; }
   .nq-sources-panel .nq-matrix tbody td { height: 2.1rem; padding: 0; border-left: 1px solid #f4e1e8; font-size: .66rem; letter-spacing: -.04em; text-align: center; }
