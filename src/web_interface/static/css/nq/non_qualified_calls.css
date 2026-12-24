@@ -137,7 +137,7 @@
 .nq-drawer-tracking :is(.nq-tracking-field, .nq-analysis-field)[data-origin="analyst"] :is(.nq-pill-select:not(.is-colored), input:not([type="checkbox"])) { border-color: #a9d8bb; background-color: #f2faf5; }
 .nq-drawer-tracking :is(.nq-tracking-field, .nq-analysis-field)[data-origin="analyst"] .nq-pill-select.is-empty { border-style: dashed; border-color: var(--nq-origin-analyst); }
 .nq-drawer-tracking .nq-tracking-root .nq-root-suggestion { border-color: #e7b866; background: var(--nq-origin-rca-soft); }
-/* The RCA tab opens with the Analysts subpanel (their mark beside its title): their Initial Classification and their
+/* The RCA tab opens with the Analysts Classification subpanel (their mark beside its title): their Initial Classification and their
    Final Root Cause Decision, each a subpanel of its own inside it. */
 .nq-analysts-panel { margin-bottom: 1rem; }
 .nq-analysts-panel > h4 { display: flex; align-items: center; gap: .6rem; }
@@ -1132,13 +1132,12 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
 .nq-hierarchies { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
 @media (max-width: 1500px) { .nq-hierarchies { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 900px) { .nq-hierarchies { grid-template-columns: minmax(0, 1fr); } }
-/* Root Cause Sources: the sources side by side; where they do not fit, one at a time, chosen in the tabs. */
-.nq-sources-tabs { display: none; margin-top: 16px; max-width: 100%; }
-@media (max-width: 900px) {
-  .nq-sources-tabs { display: block; }
-  .nq-sources-panel [data-nq-source-card]:not(.is-shown), .nq-sources-panel .nq-matrix-tabs { display: none; }
-  .nq-sources-panel .nq-progress-grid.is-analysts { display: none; }
-}
+/* Root Cause Sources: a column per source shown (two on narrower windows, one on phones); its tabs show and hide them. */
+.nq-sources-tabs { margin-top: 16px; max-width: 100%; }
+.nq-sources-panel .nq-hierarchies { grid-template-columns: repeat(var(--nq-sources-shown, 4), minmax(0, 1fr)); }
+.nq-sources-panel [data-nq-source-card]:not(.is-shown), #nq-sources-matrix-section[hidden], #nq-sources-matrix-tabs[hidden] { display: none; }
+@media (max-width: 1500px) { .nq-sources-panel .nq-hierarchies { grid-template-columns: repeat(min(var(--nq-sources-shown, 4), 2), minmax(0, 1fr)); } }
+@media (max-width: 900px) { .nq-sources-panel .nq-hierarchies { grid-template-columns: minmax(0, 1fr); } }
 .nq-hierarchy-note { margin: -.3rem 0 .4rem; font-size: .76rem; }
 .non-qualified-calls .nq-hierarchy-row.is-category { font-weight: 800; }
 .non-qualified-calls .nq-hierarchy-row.is-cause { padding-left: 1.2rem; color: var(--nq-muted); font-size: .76rem; }

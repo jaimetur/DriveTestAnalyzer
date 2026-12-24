@@ -450,7 +450,7 @@ The shares and rates divide by every call (qualified or not) of the CDR, Service
 
 ## Root Cause Sources
 
-The **Root Cause Sources** panel compares the root cause sources of the filtered calls (the DT Analyzer RCA, the NetCheck RCA, the RadioLogs RCA and the Analysts), side by side or on phones one at a time, and how often they agree: see [Root Cause Analysis → Root Cause Sources](root-cause-analysis.md#root-cause-sources).
+The **Root Cause Sources** panel compares the root cause sources of the filtered calls (the DT Analyzer RCA, the NetCheck RCA, the RadioLogs RCA and the Analysts Classification), shown or hidden with its buttons, and how often they agree: see [Root Cause Analysis → Root Cause Sources](root-cause-analysis.md#root-cause-sources).
 
 ## Root Cause Analysis
 
@@ -692,11 +692,11 @@ The tabs follow the steps of the analysis, on one line below the follow-up field
 | --- | --- |
 | **Activity** (General section) | The **Call Activity Log**: the comments with author (first and last name) and time, and every change of status, team, analyst, root category, root cause or field with the previous and new values (a status the rules moved reads *The status followed the Status Rules…* after the change that moved it); below it, the comment box. |
 | **Map Analysis** | The [map of the call](#map-of-the-call). |
-| **RCA** | The **Analysts** subpanel, then the **Values of the RCA sources** (see below). |
+| **RCA** | The **Analysts Classification** subpanel, then the **Values of the RCA sources** (see below). |
 | **Failure Details**, **Analysis**, **Implementation & Planning** | The fields of each section (Implementation and Planning in their own subpanels), described on hover. Failure Details starts with **Map of the call** (the map larger) and shows the **Last Cell ID** (where the call ended) and the CDR **Failure Comment**. An empty field that proposes a CDR value (Failure Latitude and Longitude…) offers **Use the CDR value**; fields from the CDR, the RCAs or derived are read only. In a call of a hotspot, cluster or time window, **Copy to group** (a small icon inside each field of the analysts) sets its value in the calls of the group you choose (the group first, when the call is in several): not every call of a group has the same problem, so the others keep their value. The calls chosen are remembered for the group, for every analyst, and come chosen the next time (App Event `nq_field_copied_to_group`). |
 | **Call Details** (grey) | **Map of the call**, the CDRs that contain the call (when several), its main fields (`JOIN_ID`, root domain, category and cause), its location (opened in OpenStreetMap) and CDR, then every non-empty field of the original CDR row, filtered by name or value. For a Speech call it starts with its **Speech Samples**: open one to follow it up on its own (status, team, analyst, root cause, fields and comments); **‹ Back to the call** returns. |
 
-**The RCA tab** shows the Analysts subpanel (initial classification, final decision and recommendation), a card per source and the values of the RCA sources: see [Root Cause Analysis → The RCA of a call](root-cause-analysis.md#the-rca-of-a-call).
+**The RCA tab** shows the Analysts Classification subpanel (initial classification, final decision and recommendation), a card per source and the values of the RCA sources: see [Root Cause Analysis → The RCA of a call](root-cause-analysis.md#the-rca-of-a-call).
 
 **Comment a call** (Activity tab): write in the box (it reaches the bottom of the panel when there is room) and press **Add Comment**, or <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd>, to share it with every user of the workspace. Up to 5000 characters, written as they read, in the Markdown of the [Ticket Center](ticket-center.md#writing-descriptions-and-comments) (keys in [Tips & shortcuts](#tips-shortcuts)); the table shows the latest one without its Markdown.
 

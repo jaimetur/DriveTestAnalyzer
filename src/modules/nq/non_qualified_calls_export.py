@@ -27,7 +27,7 @@ FILTER_LABELS = (
     ('age', 'Age of Open Calls'), ('root_pair', 'Root Domain · Cause'),
     ('effective_domain', 'Root Domain (with suggestions)'), ('effective_cause', 'Root Domain · Cause (with suggestions)'),
     ('node', 'eNB / gNB'), ('place', 'Repetition Place'), ('hotspot', 'Hotspot'), ('consecutive_issue', 'Time-Window Issue'), ('clustered_issue', 'Clustered Issue'), ('new_route', 'NQ Calls in new routes'), ('state', 'Follow-up'), ('rca_state', 'Root Cause'),
-    ('rca_match', 'RCA → Analysts Root Category'), ('version', 'CDR Version'),
+    ('rca_match', 'RCA → Analysts Classification'), ('version', 'CDR Version'),
 )
 STATE_LABELS = {
     'closed': 'Closed', 'open': 'Open', 'analysed': 'Analysed', 'queued_analysed': 'Analysed in a queue', 'attended': 'Attended', 'not_attended': 'Not attended', 'with_team': 'With team',
@@ -52,7 +52,7 @@ def _rca_match_label(value: str) -> str:
     parts = value.split('||')
     if len(parts) != 3:
         return value
-    return f"{RCA_MATCH_SOURCES.get(parts[0], parts[0])} {parts[1]} → Analysts {parts[2]}"
+    return f"{RCA_MATCH_SOURCES.get(parts[0], parts[0])} {parts[1]} → Analysts Classification {parts[2]}"
 
 
 def selection_lines(filters: dict[str, Any], dataset_names: dict[str, str], granularity: str,
@@ -70,7 +70,7 @@ def selection_lines(filters: dict[str, Any], dataset_names: dict[str, str], gran
             else 'Unassigned'
         values = [empty if value == '__unassigned__' else value for value in values]
         # A cell of the table of an RCA against the analysts ("dta||Coverage||Interference") reads
-        # "DT Analyzer RCA Coverage → Analysts Interference".
+        # "DT Analyzer RCA Coverage → Analysts Classification Interference".
         if key == 'rca_match':
             values = [_rca_match_label(value) for value in values]
         # "RF||Coverage" and "month:2026-07" read "RF · Coverage" and "2026-07".
@@ -320,7 +320,7 @@ REPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
         ('serving', 'Serving Vendor and host network'), ('sites', 'Sites with the most Non-Qualified Calls'))),
     ('sources', 'Root Cause Sources', (('sources', 'The root cause sources compared'),)),
     ('root', 'Root Cause Analysis', (('dta', 'DT Analyzer RCA'), ('netcheck', 'NetCheck RCA'), ('script', 'RadioLogs RCA'),
-                                     ('analysts', 'Analysts'))),
+                                     ('analysts', 'Analysts Classification'))),
     ('lifecycle', 'Lifecycle & Phases', (('pipeline', 'NQ Call Status Pipeline'), ('phases', 'Phases'),
                                          ('times', 'Time in each status and most frequent moves'), ('stalled', 'Stalled open calls'))),
     ('progress', 'Progress View', (('overview', 'Follow-up Overview'), ('timeline', 'Progress per period'),

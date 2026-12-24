@@ -622,7 +622,7 @@ def technology_panel(stats: dict[str, Any]) -> BytesIO:
 
 
 # The source of the root causes counted, named in the titles unless it is the decision of the analysts.
-ROOT_SOURCE_TITLES = {'netcheck': 'NetCheck RCA', 'script': 'RadioLogs RCA', 'dta': 'DT Analyzer RCA', 'analysts': 'Analysts'}
+ROOT_SOURCE_TITLES = {'netcheck': 'NetCheck RCA', 'script': 'RadioLogs RCA', 'dta': 'DT Analyzer RCA', 'analysts': 'Analysts Classification'}
 
 
 @dataclass(frozen=True)
@@ -655,7 +655,7 @@ def source_title(stats: dict[str, Any], default: str = '') -> str:
 def root_cause_title(stats: dict[str, Any], subtitle: str = '') -> SlideTitle:
     """The title of the Root Cause Analysis of one source (the RCA of the CDR, such as the NetCheck RCA, the Ericsson
     RCA, the DT Analyzer RCA or the analysts), in bold."""
-    return SlideTitle('Root Cause Analysis', source_title(stats, 'Analysts'), subtitle)
+    return SlideTitle('Root Cause Analysis', source_title(stats, 'Analysts Classification'), subtitle)
 
 
 def root_cause_panels(stats: dict[str, Any]) -> list[tuple[SlideTitle, BytesIO]]:
@@ -1248,15 +1248,17 @@ def _bar_section(panel: Panel, left: float, top: float, width: float, bottom: fl
     pad = 0.16
     title_size, note_size, note_y, first, row, main_size, sub_size = ((9.5, 7, 0.36, COMPACT_HEAD, COMPACT_ROW, 8, 7) if compact
                                                                        else (11, 7.5, 0.47, 0.68, 0.2, 8.5, 7.5))
+    # (A long name, such as Analysts Classification → Root Cause, a little smaller instead of cut.)
+    title_size = _fit_size(panel.draw, title, title_size, True, width - 2 * pad)
     panel.text(left + pad, top + 0.12, title, title_size, bold=True, color=DARK, width=width - 2 * pad)
-    panel.text(left + pad, top + note_y, note, note_size, color=MUTED, width=width - 2 * pad, anchor='lm')
     first += top
+    shown = lines[:max(1, int((bottom - first) / row))]
+    # The rows left out are told before the note, below the title.
+    note = f'First {len(shown)} of {len(lines)} rows · {note}' if len(shown) < len(lines) else note
+    panel.text(left + pad, top + note_y, note, note_size, color=MUTED, width=width - 2 * pad, anchor='lm')
     if not lines:
         panel.text(left + pad, first + 0.1, 'No calls.', main_size, color=MUTED, anchor='lm')
         return first + 0.25
-    shown = lines[:max(1, int((bottom - first) / row))]
-    if len(shown) < len(lines):
-        panel.text(left + width - pad, top + 0.14, f'First {len(shown)} of {len(lines)} rows', 7, bold=True, color=MUTED, anchor='ra')
     highest = max(1, *(count for main, _label, count, _domains, _colour in lines if main))
     label_width = width * 0.56
     track_left = left + pad + label_width + 0.08
@@ -1324,11 +1326,11 @@ def rca_insight_panels(insights: dict[str, Any]) -> list[tuple[str | SlideTitle,
     # analysts and with the other RCAs.
     coverage_cards = [
         ('Calls', _number(total), 'Selected Non-Qualified Calls', 'total'), covered('DT Analyzer RCA', 'dta', '#8e24aa'),
-        covered(provider_rca, 'netcheck', 'attended'), covered('RadioLogs RCA', 'script', 'team'), covered('Analysts', 'selected', 'closed'),
+        covered(provider_rca, 'netcheck', 'attended'), covered('RadioLogs RCA', 'script', 'team'), covered('Analysts Classification', 'selected', 'closed'),
     ]
     agreement_cards = [
-        rate('Analysts', 'DT Analyzer RCA', 'selected_dta', 'commented'), rate('Analysts', provider_rca, 'selected_netcheck', 'commented'),
-        rate('Analysts', 'RadioLogs RCA', 'selected_script', 'commented'), rate('DT Analyzer RCA', provider_rca, 'netcheck_dta', 'open'),
+        rate('Analysts Classification', 'DT Analyzer RCA', 'selected_dta', 'commented'), rate('Analysts Classification', provider_rca, 'selected_netcheck', 'commented'),
+        rate('Analysts Classification', 'RadioLogs RCA', 'selected_script', 'commented'), rate('DT Analyzer RCA', provider_rca, 'netcheck_dta', 'open'),
         rate('DT Analyzer RCA', 'RadioLogs RCA', 'script_dta', 'open'), rate(provider_rca, 'RadioLogs RCA', 'netcheck_script', 'open'),
     ]
 
@@ -1351,7 +1353,7 @@ def rca_insight_panels(insights: dict[str, Any]) -> list[tuple[str | SlideTitle,
              ('Its categories translated onto the root domains of the catalog', 'Its categories translated onto the Root Cause Catalog')),
             ('RadioLogs RCA', 'script', 'No catalog category',
              ('Its categories translated onto the root domains of the catalog', 'Its categories translated onto the Root Cause Catalog')),
-            ('Analysts', 'selected', 'No category',
+            ('Analysts Classification', 'selected', 'No category',
              ('The root domain of the category the analysts chose', 'The Root Category the analysts chose')))):
         left = index * (width + gap)
         catalog.card(left, top, width, middle - top)
@@ -1366,7 +1368,7 @@ def rca_insight_panels(insights: dict[str, Any]) -> list[tuple[str | SlideTitle,
     for index, (title, note, source) in enumerate((('DT Analyzer RCA → Root Cause', 'Root Category → Root Cause it finds', 'dta'),
                                                    (f'{provider_rca} → Root Cause', 'Failure Category → Subcategory of the CDR', 'netcheck'),
                                                    ('RadioLogs RCA → Root Cause', 'Suggested Category → Cause of the RadioLogs RCA', 'script'),
-                                                   ('Analysts → Root Cause', 'Root Category → Root Cause the analysts chose', 'selected'))):
+                                                   ('Analysts Classification → Root Cause', 'Root Category → Root Cause the analysts chose', 'selected'))):
         left = index * (width + gap)
         sources.card(left, top, width, sources.height - top)
         _bar_section(sources, left, top, width, sources.height - 0.08, title, note,

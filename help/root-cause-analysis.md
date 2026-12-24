@@ -24,7 +24,7 @@ Every Non-Qualified call, test and Speech sample of [Non-Qualified Calls](non-qu
 | **DT Analyzer RCA** | A Root Domain, Root Category and Root Cause for every call, the rule that decided, its confidence and evidence. Always listed first. | [DT Analyzer RCA](dt-analyzer-rca.md) |
 | **NetCheck RCA** | The RCA of the CDR (Failure Classification, Category and Subcategory), named after the provider (**Umlaut RCA** in an Umlaut workspace), translated onto the catalog by the [suggestion rule](#suggestion-rule). | [NetCheck RCA](#netcheck-rca) |
 | **RadioLogs RCA** | The category and cause of each side of a call found in its radio logs, with the radio before the failure as its evidence. | [RadioLogs RCA](radiologs-rca.md) |
-| **Analysts** | The Selected Root Category, Root Cause and Root Technology, chosen in the RCA tab of the call. | [The RCA of a call](#the-rca-of-a-call) |
+| **Analysts Classification** | The Selected Root Category, Root Cause and Root Technology, chosen in the RCA tab of the call. | [The RCA of a call](#the-rca-of-a-call) |
 
 Besides, the [recommendation](#root-cause-recommendation) also reads the previous decisions of the analysts and the comments of the call.
 
@@ -36,7 +36,7 @@ The NetCheck RCA values (Failure Classification, Category and Subcategory) are w
 
 The **RCA** tab of a call (see [Tabs of the call](non-qualified-calls.md#tabs-of-the-call)) puts every source side by side:
 
-- **Analysts** subpanel:
+- **Analysts Classification** subpanel:
   - **Initial Classification:** fields such as Initial Root Category and Initial Root Cause, saved with **Save RCA**.
   - **Final Root Cause Decision:** the selected Root Category and Root Cause, and the [recommendation](#root-cause-recommendation) with its confidence and sources (**Accept** sets it).
   - **A card per source** (the DT Analyzer RCA rule first, then NetCheck category → subcategory, RadioLogs RCA category → cause) with the catalog values it maps to and **Use as Final Decision** (green, at its foot). **See the evidence ↓**, just above the footer divider (aligned across the cards), scrolls to its evidence in the subpanel of the source and highlights it.
@@ -44,17 +44,19 @@ The **RCA** tab of a call (see [Tabs of the call](non-qualified-calls.md#tabs-of
 
 ## Root Cause Sources
 
-The **Root Cause Sources** panel compares the root cause sources of the filtered calls: the **DT Analyzer RCA** first (as everywhere), then the RCA of the CDR (the **NetCheck RCA**, or the RCA named after the provider, such as the Umlaut RCA), the **RadioLogs RCA** and the **Analysts** (the Root Category or Cause they chose).
+The **Root Cause Sources** panel compares the root cause sources of the filtered calls: the **DT Analyzer RCA** first (as everywhere), then the RCA of the CDR (the **NetCheck RCA**, or the RCA named after the provider, such as the Umlaut RCA), the **RadioLogs RCA** and the **Analysts Classification** (the Root Category or Cause the analysts chose).
 
 - **Indicators**, in three lines:
   - how many calls have a **DT Analyzer RCA** root cause, a **NetCheck RCA** classification and **RadioLogs RCA** results;
-  - how many have a root category or cause of the **Analysts** and how often each RCA agrees with it (**Analysts ↔ DT Analyzer RCA**, **↔ NetCheck RCA**, **↔ RadioLogs RCA**: the category, or the cause when the source maps to no category, proposed by the source on the catalog by its keywords);
+  - how many have an **Analysts Classification** (a root category or cause the analysts chose) and how often each RCA agrees with it (**Analysts Classification ↔ DT Analyzer RCA**, **↔ NetCheck RCA**, **↔ RadioLogs RCA**: the category, or the cause when the source maps to no category, proposed by the source on the catalog by its keywords);
   - how often each pair agrees (**DT Analyzer RCA ↔ NetCheck RCA**, **DT Analyzer RCA ↔ RadioLogs RCA**, **NetCheck RCA ↔ RadioLogs RCA**: the category, or with the DT Analyzer RCA the cause when one gives no category).
-- **The sources side by side**, a column each: **DT Analyzer RCA**, **NetCheck RCA**, **RadioLogs RCA** and **Analysts**. On phones and other narrow screens, buttons below the indicators show one source at a time.
+- **The sources side by side**, a column each: **DT Analyzer RCA**, **NetCheck RCA**, **RadioLogs RCA** and **Analysts Classification**, with a button each below the indicators:
+  - **On wide screens** all show when the page opens; a button hides its source or shows it again, and the columns left widen. One at least stays.
+  - **On phones** and other narrow screens one shows at a time, the DT Analyzer RCA first; a button changes it.
 - **→ Root Domain** of each source: the calls it covers in each domain, in its colour (**Not classified**: NetCheck or Ericsson values that map onto no domain).
 - **→ Root Category** of each source: the categories on the [Root Cause Catalog](#root-cause-catalog), each with its domain in a tag (**No catalog category**: values with only a domain or nothing).
-- **→ Root Cause** of each source, a hierarchy: **DT Analyzer RCA** and **Analysts** (Root Category → Root Cause), **NetCheck RCA** (Failure Category → Subcategory) and **RadioLogs RCA** (Suggested Category → Cause). A category or cause filters by the source's own values (**Category · Cause** in the filters); the tag of a category, in the colour of its domain (the main one and how many more, all on hover), filters the calls of that domain for the source.
-- **→ Analysts:** a tab per RCA (on phones, the source shown), relating the categories the source maps to with those the analysts chose; the columns repeat the rows in their order (also those nobody chose) before the other categories of the analysts, so the agreeing cells, outlined, run along the diagonal. **Click a count** to show only the calls of that cell (in every panel and the Calls table): the cell turns solid, a banner above the table names it with **Clear filter**, and the filter shows among the active filters; click the cell again to remove it.
+- **→ Root Cause** of each source, a hierarchy: **DT Analyzer RCA** and **Analysts Classification** (Root Category → Root Cause), **NetCheck RCA** (Failure Category → Subcategory) and **RadioLogs RCA** (Suggested Category → Cause). A category or cause filters by the source's own values (**Category · Cause** in the filters); the tag of a category, in the colour of its domain (the main one and how many more, all on hover), filters the calls of that domain for the source.
+- **→ Analysts Classification:** a tab per RCA shown, relating the categories the source maps to with those the analysts chose; the columns repeat the rows in their order (also those nobody chose) before the other categories of the analysts, so the agreeing cells, outlined, run along the diagonal. **Click a count** to show only the calls of that cell (in every panel and the Calls table): the cell turns solid, a banner above the table names it with **Clear filter**, and the filter shows among the active filters; click the cell again to remove it.
 - A click filters by the domain, category or cause of that source; again to remove it.
 - **RadioLogs RCA:** the panel shows how many results are imported and how many match calls (import them from [RadioLogs RCA results](radiologs-rca.md#import-results-by-hand)).
 
@@ -69,7 +71,7 @@ The **Root Cause Analysis** panel shows where the filtered calls fail, by the ro
 | **DT Analyzer RCA** (when the page opens) | The Root Category, Root Cause and domain the [DT Analyzer RCA](dt-analyzer-rca.md) finds from the CDR. |
 | **NetCheck RCA** | What the NetCheck RCA (Failure Classification, Category, Subcategory) gives each call on the [Root Cause Catalog](#root-cause-catalog), by names, keywords and the [suggestion rule](#suggestion-rule) (never the comments). |
 | **RadioLogs RCA** | What the [RadioLogs RCA results](radiologs-rca.md#import-results-by-hand) give on the catalog: its subcategory, else its category, as the cause by name or keywords, with the category of that cause and the technology it names (*Poor Coverage LTE* → Coverage · DL coverage, *Mobility Issue NR · Missing or Late Handover NR* → Mobility · Missing or late handover; *Other LTE* matches no cause). |
-| **Analysts** | The Root Category and Root Cause the analysts chose, with their domain. |
+| **Analysts Classification** | The Root Category and Root Cause the analysts chose, with their domain. |
 
 Each tab shows:
 

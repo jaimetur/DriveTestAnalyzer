@@ -46,7 +46,7 @@
     dta_domain: 'Root Domain (DT Analyzer RCA)', dta_category: 'Root Domain · Category (DT Analyzer RCA)',
     dta_cause: 'Root Domain · Cause (DT Analyzer RCA)',
     dta_raw: 'Category · Cause (DT Analyzer RCA)', netcheck_raw: `Category · Cause (${PROVIDER_RCA})`,
-    script_raw: 'Category · Cause (RadioLogs RCA)', rca_match: 'RCA → Analysts Root Category',
+    script_raw: 'Category · Cause (RadioLogs RCA)', rca_match: 'RCA → Analysts Classification',
     version: 'CDR Version',
   };
   // How the CDRs see a call; "current" is the latest version with nothing to tell.
@@ -115,7 +115,7 @@
     // The table layouts: that of the workspace, that of the user and which one they see; ``layout`` is the one shown.
     layouts: null, layout: {builtin: [], cdr: [], export_cdr: [], fields: [], excel_fields: [], known_fields: [], order: []},
     rateService: '', failureService: '', sections: [], statusRules: [], conditionFields: {}, ruleOperators: {}, fieldSources: {}, trackingRefs: {},
-    rcaRefs: {}, dtaRefs: {}, dtaRca: {}, callFields: [], rcaResults: {}, rcaSources: {}, sourceShown: 'dta', matrixSource: 'dta',
+    rcaRefs: {}, dtaRefs: {}, dtaRca: {}, callFields: [], rcaResults: {}, rcaSources: {}, sourcesOn: ['dta', 'netcheck', 'script', 'selected'], sourceShown: 'dta', matrixSource: 'dta',
     // The values each filter offers among the calls of the other filters (null until known: every value).
     available: null, availableSignature: '',
   };
@@ -871,7 +871,7 @@
     // A cell of the table of an RCA against the analysts: "dta||Coverage||Interference".
     if (field === 'rca_match') {
       const [source, category, selected] = value.split('||');
-      return `${MATRIX_SOURCES[source] || source} ${category} → Analysts ${selected}`;
+      return `${MATRIX_SOURCES[source] || source} ${category} → Analysts Classification ${selected}`;
     }
     return value.replace(/\|\|$/, '').replace('||', ' · ');
   };
@@ -3404,8 +3404,13 @@
   // How the categories one RCA source maps to relate to the Root Categories the analysts selected.
   const MATRIX_SOURCES = {dta: 'DT Analyzer RCA', netcheck: PROVIDER_RCA, script: 'RadioLogs RCA'};
   const renderMatrix = (insights) => {
-    const source = state.matrixSource;
-    $('nq-sources-matrix-tabs').replaceChildren(...Object.entries(MATRIX_SOURCES).map(([key, label]) => {
+    // The RCAs shown, compared with the analysts one at a time (the analysts are not compared with themselves).
+    const compared = Object.entries(MATRIX_SOURCES).filter(([key]) => shownSources().includes(key));
+    $('nq-sources-matrix-section').hidden = !compared.length;
+    if (!compared.length) return;
+    const source = compared.some(([key]) => key === state.matrixSource) ? state.matrixSource : compared[0][0];
+    $('nq-sources-matrix-tabs').hidden = compared.length < 2;
+    $('nq-sources-matrix-tabs').replaceChildren(...compared.map(([key, label]) => {
       const tab = node('button', label, 'nq-rate-tab');
       tab.type = 'button';
       tab.setAttribute('role', 'tab');
@@ -3413,18 +3418,16 @@
       tab.classList.toggle('is-active', key === source);
       tab.addEventListener('click', () => {
         state.matrixSource = key;
-        state.sourceShown = key;
-        showSource();
         renderMatrix(insights);
       });
       return tab;
     }));
-    $('nq-sources-matrix-title').textContent = `${MATRIX_SOURCES[source]} → Analysts`;
+    $('nq-sources-matrix-title').textContent = `${MATRIX_SOURCES[source]} → Analysts Classification`;
     const matrix = insights.confusion[source] || {rows: [], columns: [], cells: []};
     const table = $('nq-sources-matrix');
     const head = node('thead');
     const headRow = node('tr');
-    headRow.append(node('th', `${MATRIX_SOURCES[source]} ↓ · Analysts →`));
+    headRow.append(node('th', `${MATRIX_SOURCES[source]} ↓ · Analysts Classification →`));
     matrix.columns.forEach((column) => headRow.append(node('th', column)));
     head.append(headRow);
     const body = node('tbody');
@@ -3484,10 +3487,10 @@
       kpiCard(PROVIDER_RCA, number(coverage.netcheck), `${percent(coverage.netcheck, coverage.total)} classified by ${PROVIDER_NAME}`, 'team'),
       kpiCard('RadioLogs RCA', number(coverage.script), `${percent(coverage.script, coverage.total)} have RadioLogs RCA results`, 'attended'),
     ), line(
-      kpiCard('Analysts', number(coverage.selected), `${percent(coverage.selected, coverage.total)} have a root category or cause`, 'closed'),
-      kpiCard('Analysts ↔ DT Analyzer RCA', rate(agreement.selected_dta), `${number(agreement.selected_dta.agree)} of ${number(agreement.selected_dta.compared)} calls agree`, 'commented'),
-      kpiCard(`Analysts ↔ ${PROVIDER_RCA}`, rate(agreement.selected_netcheck), `${number(agreement.selected_netcheck.agree)} of ${number(agreement.selected_netcheck.compared)} calls agree`, 'commented'),
-      kpiCard('Analysts ↔ RadioLogs RCA', rate(agreement.selected_script), `${number(agreement.selected_script.agree)} of ${number(agreement.selected_script.compared)} calls agree`, 'commented'),
+      kpiCard('Analysts Classification', number(coverage.selected), `${percent(coverage.selected, coverage.total)} have a root category or cause`, 'closed'),
+      kpiCard('Analysts Classification ↔ DT Analyzer RCA', rate(agreement.selected_dta), `${number(agreement.selected_dta.agree)} of ${number(agreement.selected_dta.compared)} calls agree`, 'commented'),
+      kpiCard(`Analysts Classification ↔ ${PROVIDER_RCA}`, rate(agreement.selected_netcheck), `${number(agreement.selected_netcheck.agree)} of ${number(agreement.selected_netcheck.compared)} calls agree`, 'commented'),
+      kpiCard('Analysts Classification ↔ RadioLogs RCA', rate(agreement.selected_script), `${number(agreement.selected_script.agree)} of ${number(agreement.selected_script.compared)} calls agree`, 'commented'),
     ), line(
       kpiCard(`DT Analyzer RCA ↔ ${PROVIDER_RCA}`, rate(agreement.netcheck_dta), `${number(agreement.netcheck_dta.agree)} of ${number(agreement.netcheck_dta.compared)} calls agree`, 'open'),
       kpiCard('DT Analyzer RCA ↔ RadioLogs RCA', rate(agreement.script_dta), `${number(agreement.script_dta.agree)} of ${number(agreement.script_dta.compared)} calls agree`, 'open'),
@@ -3529,7 +3532,7 @@
         'Failure Category → Subcategory of the CDR; click to drill down'],
       ['script', 'RadioLogs RCA', mapped('root domains of the catalog'), mapped('Root Cause Catalog'),
         'Suggested Category → Cause of the RadioLogs RCA; click to drill down'],
-      ['selected', 'Analysts', 'The root domain of the category the analysts chose', 'The Root Category the analysts chose',
+      ['selected', 'Analysts Classification', 'The root domain of the category the analysts chose', 'The Root Category the analysts chose',
         'Root Category → Root Cause the analysts chose; click to drill down'],
     ];
     const fill = (container, build) => $(container).replaceChildren(...sources.map(([source, name, ...notes]) => {
@@ -3540,27 +3543,39 @@
     fill('nq-sources-domains', (source, name, notes, prefix) => domainCard(`${name} → Root Domain`, notes[0], source, `${prefix}domain`));
     fill('nq-sources-catalog', (source, name, notes, prefix) => catalogCard(`${name} → Root Category`, notes[1], source, `${prefix}category`));
     fill('nq-sources-hierarchies', (source, name, notes) => hierarchyCard(`${name} → Root Cause`, notes[2], insights.hierarchies[source], source));
-    showSource();
+    showSources();
     renderMatrix(insights);
   };
-  // The insights last read: choosing another source compares it with the analysts at once.
+  // The insights last read: showing or hiding a source compares those shown with the analysts at once.
   let sourcesShown = null;
-  // The source chosen in the tabs of narrow screens, the only one they show (wide ones show them all).
-  function showSource() {
+  // Phones show one source at a time, the DT Analyzer RCA at first; wider screens, those switched on, all at first.
+  const onPhone = window.matchMedia('(max-width: 900px)');
+  const shownSources = () => (onPhone.matches ? [state.sourceShown] : state.sourcesOn);
+  function showSources() {
+    const shown = shownSources();
     $('nq-sources-tabs').querySelectorAll('[data-nq-source-tab]').forEach((tab) => {
-      const shown = tab.dataset.nqSourceTab === state.sourceShown;
-      tab.classList.toggle('is-active', shown);
-      tab.setAttribute('aria-selected', String(shown));
+      const on = shown.includes(tab.dataset.nqSourceTab);
+      tab.classList.toggle('is-active', on);
+      tab.setAttribute('aria-pressed', String(on));
+      tab.title = onPhone.matches ? '' : !on ? 'Show this source' : shown.length > 1 ? 'Hide this source' : 'The only source shown';
     });
-    root.querySelectorAll('[data-nq-source-card]').forEach((card) => card.classList.toggle('is-shown', card.dataset.nqSourceCard === state.sourceShown));
-    $('nq-sources-matrix-section').classList.toggle('is-analysts', state.sourceShown === 'selected');
+    root.querySelectorAll('[data-nq-source-card]').forEach((card) => card.classList.toggle('is-shown', shown.includes(card.dataset.nqSourceCard)));
+    root.querySelector('.nq-sources-panel').style.setProperty('--nq-sources-shown', shown.length);
   }
-  $('nq-sources-tabs').querySelectorAll('[data-nq-source-tab]').forEach((tab) => tab.addEventListener('click', () => {
-    state.sourceShown = tab.dataset.nqSourceTab;
-    if (MATRIX_SOURCES[state.sourceShown]) state.matrixSource = state.sourceShown;
-    showSource();
+  const refreshSources = () => {
+    showSources();
     if (sourcesShown) renderMatrix(sourcesShown);
+  };
+  $('nq-sources-tabs').querySelectorAll('[data-nq-source-tab]').forEach((tab) => tab.addEventListener('click', () => {
+    const source = tab.dataset.nqSourceTab;
+    if (onPhone.matches) state.sourceShown = source;
+    else if (!state.sourcesOn.includes(source)) state.sourcesOn = [...state.sourcesOn, source];
+    // (One at least stays on.)
+    else if (state.sourcesOn.length > 1) state.sourcesOn = state.sourcesOn.filter((item) => item !== source);
+    refreshSources();
   }));
+  onPhone.addEventListener('change', refreshSources);
+  refreshSources();
   let sourcesToken = 0;
   async function loadSources() {
     const token = ++sourcesToken;
@@ -6143,19 +6158,19 @@
       const ofSection = (key) => (key === 'general' ? [] : analystFieldsOf(key));
       const fields = group.sections.flatMap((section) => ofSection(section.key));
       const editable = fields.filter((field) => field.source === 'user');
-      // The RCA tab opens with the Analysts subpanel: their Initial Classification (the fields of the analysts of the
+      // The RCA tab opens with the Analysts Classification subpanel: their Initial Classification (the fields of the analysts of the
       // section, saved with the others: Save takes the changes of the whole call) and their Final Root Cause Decision.
       const analysts = group.key === 'rca' ? node('section', undefined, 'nq-subpanel nq-analysts-panel') : null;
       if (analysts) {
         analysts.style.setProperty('--nq-section', '#16884a');
-        const title = node('h4', 'Analysts');
+        const title = node('h4', 'Analysts Classification');
         title.append(originBadge('analyst'));
         analysts.append(title, rootDecisionCard(call));
       }
       const parts = analysts ? [analysts] : [];
       if (fields.length) {
         const form = node('form', undefined, 'nq-analysis-form nq-section-form');
-        // The RCA tab: below the Analysts subpanel, the values of the RCA sources.
+        // The RCA tab: below the Analysts Classification subpanel, the values of the RCA sources.
         if (group.key === 'rca') form.append(node('h4', 'Values of the RCA sources', 'nq-rca-values-title'));
         let analystsPanel = null;
         group.sections.forEach((section) => {
