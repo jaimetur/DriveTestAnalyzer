@@ -2041,6 +2041,8 @@ def test_the_progress_view_counts_the_statuses_the_rules_set(client, tmp_path):
     assert (listed['open'], listed['analysed'], listed['closed']) == (len(calls) - 2, 2, 1)
     life = client.post('/api/non-qualified-calls/lifecycle', json={'filters': {}}).json()
     assert (life['open'], life['analysed'], life['in_queues_now']) == (len(calls) - 2, 2, len(calls) - 2)
+    # Each card of the pipeline tells what its calls are (ticket #319).
+    assert life['pipeline'][0]['note'] == 'Nobody has them yet' and all(item['note'] for item in life['pipeline'])
     # The same move recorded twice in the history of a call counts once.
     with core.repository.connection() as connection:
         connection.execute(f"INSERT INTO {nq.NQ_CALL_HISTORY_TABLE} (uid, call_key, field, old_value, new_value, changed_by, changed_at) "

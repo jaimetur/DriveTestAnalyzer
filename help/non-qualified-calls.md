@@ -472,25 +472,19 @@ With statuses of your own, a call is open in the first status, in those marked *
 
 ### Panel
 
-**Indicators**, in the order a call goes through:
+**Indicators**, what the pipeline below does not tell:
 
 - **Calls:** how many are in a queue of the NQ Prioritization and how many are tracked, in no queue.
-- **Automatic Status** (following the Status Rules) and **Status by Hand**.
-- **In Queues:** the calls the queues list, in the statuses marked In Queue (by default the first status, Assigned and Under Analysis; the note gives each, *Not Attended 320 + Assigned 25 + Under Analysis 4*). The same number as the **In Queues** badge of every panel.
-- **Not Attended** (named after the first status): the prioritized calls nobody has yet.
-- **Assigned:** given a team or an analyst, not attended yet.
-- **Attended:** the other prioritized calls, followed up, in any later status; of them:
-- **Under Analysis:** attended and still in their queue; Not Attended, Assigned and Under Analysis add up to In Queues.
-- **Analysed:** the calls whose analysis is done, closed or not; of them:
-- **Analysis Finished:** the analysis is done and its implementation not decided yet (out of the queues).
-- **Under Implementation:** analysed, the measure being evaluated or implemented.
-- **Under Planning:** analysed, the measure planned.
 - **Stalled:** assigned or under analysis, without any change for 14 days or more, counted from today; a call leaves it as soon as it changes.
-- **Closed:** in a closed status.
+- **Automatic Status** (following the Status Rules) and **Status by Hand**.
 
-These cards and the pipeline count only the prioritized calls (their shares too) and add the tracked calls of each apart (*+12 tracked*), as they wait for nobody. A click on a card shows its calls (chips *Follow-up: In Queues*, *Not Attended*, *Assigned, not attended yet*, *Attended*, *Analysed*, *Closed*, *Stalled*).
+A click on a card shows its calls.
 
-- **NQ Call Status Pipeline:** a bar with the share of each status and a card per status (calls, share, average age): in two frames, each with its total: **Open** (Not Attended, Assigned and Under Analysis) and **Analysed** (Analysis Finished, Under Implementation, Under Planning and Closed). The statuses the queues list are tagged **In Queue**. Each card shows, on one line below its figures, the [Status Rules](#status-rules) that set it (**Rule N** with the field and its values in their colours, *Rule 6 · Analysis Status · Ongoing*; *When no rule applies* on the first status). A click on a card filters by its status (on the title of a frame, by its group), on a rule by the calls that meet it.
+- **NQ Call Status Pipeline:** a bar with the share of each status and a card per status (calls, what they are, share, average age), in two frames, each with its total:
+  - **Open**, the calls the queues list (the same number as the **In Queues** badge of every panel): **Not Attended** (named after the first status), nobody has them yet; **Assigned**, given a team or an analyst, not attended yet; **Under Analysis**, attended and still in their queue.
+  - **Analysed**, their analysis is done: **Analysis Finished**, its implementation not decided yet; **Under Implementation**, the measure being evaluated or implemented; **Under Planning**, the measure planned; **Closed**.
+  - They count only the prioritized calls (their shares too) and add the tracked calls of each apart (*+12 tracked*), as they wait for nobody.
+  - The statuses the queues list are tagged **In Queue**. Each card shows, on one line below its figures, the [Status Rules](#status-rules) that set it (**Rule N** with the field and its values in their colours, *Rule 6 · Analysis Status · Ongoing*; *When no rule applies* on the first status). A click on a card filters by its status (on the title of a frame, by its group), on a rule by the calls that meet it.
 - **RCA Identification:** the calls with and without a root category or cause selected, each row drilling down.
 - **Phases:** a card per list field of the **Analysis**, **Implementation** and **Planning** sections (Analysis Status, Implementation Status, Planned Status…), side by side: a bar with the share of each value and a row per value that drills down. They count only the calls in a queue (shares of those with a value, as the card tells). A field with more than 12 values (such as the Implementation Proposals) takes a row of its own across the panel, its values in columns from the most frequent. Values take the colours of [Fields & Sections](#fields-and-sections), else a palette.
   - A call whose NQ Call Status a value gives (Under Analysis by Analysis Status **Ongoing**, Under Planning by Planned Status **Planned**) counts with that value while it has none, so the cards always agree with the statuses: an attended call Under Analysis without an Analysis Status counts as Ongoing. The value of the call is not changed.

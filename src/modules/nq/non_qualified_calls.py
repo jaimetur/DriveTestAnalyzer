@@ -10984,6 +10984,7 @@ def lifecycle_stats(task_repository: Any, filters: dict[str, Any], username: str
                             'days': days, 'followed_up': bool(row['attended_at'])})
     # (Each status says whether its prioritized calls are in their queue, tickets #172 and #173.)
     pipeline = [{'status': item['name'], 'color': item['color'], 'closed': item['closed'], 'in_queue': bool(item.get('in_queue')),
+                 'note': nq_catalog.STATUS_NOTES.get(item['name'].casefold(), ''),
                  'count': queued.get(item['name'], 0),
                  'tracked': counts.get(item['name'], 0) - queued.get(item['name'], 0),
                  'avg_age_days': round(sum(ages.get(item['name'], [])) / len(ages[item['name']]), 1) if ages.get(item['name']) else None}

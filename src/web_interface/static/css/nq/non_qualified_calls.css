@@ -1090,7 +1090,8 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
 @media (max-width: 1000px) { .nq-progress-groups { grid-template-columns: minmax(0, 1fr); } }
 /* The rules of every card start on one line: the status, its calls and their age are as tall in every card. */
 .non-qualified-calls .nq-pipeline-step { align-content: start; }
-.nq-pipeline-head { display: grid; align-content: start; gap: .1rem; min-height: 5.6rem; }
+.nq-pipeline-head { display: grid; align-content: start; gap: .1rem; min-height: 7.6rem; }
+.nq-pipeline-what { color: var(--nq-text); }
 /* On wide screens the seven statuses stand in one line, each group as wide as its statuses. */
 @media (min-width: 1200px) {
   .nq-pipeline-steps, .nq-pipeline-group-steps { flex-wrap: nowrap; }
@@ -1593,6 +1594,8 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
   .nq-pipeline-group { grid-column: 1 / -1; margin-top: .9rem; }
   .nq-pipeline-steps > .nq-pipeline-step { margin: 0; }
   .nq-pipeline-head { min-height: 0; }
+  .nq-pipeline-group-what { display: none; }
+  .nq-pipeline-step.is-alone { grid-column: 1 / -1; }
   .nq-pipeline-group-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .non-qualified-calls .nq-pipeline-step { min-width: 0; }
   .nq-pipeline-arrow { display: none; }

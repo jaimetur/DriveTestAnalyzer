@@ -398,6 +398,16 @@ DEFAULT_STATUSES = (
 # The statuses whose prioritized calls are in their queue (tickets #172, #173): those waiting for an analyst and those
 # under analysis. A status without its own In Queue setting takes it from here (the first status is always in it).
 DEFAULT_IN_QUEUE = frozenset({'not attended', 'assigned', 'under analysis'})
+# What the calls of a status are, told in its card of the pipeline of Lifecycle & Phases.
+STATUS_NOTES = {
+    'not attended': 'Nobody has them yet',
+    'assigned': 'Given a team or an analyst',
+    'under analysis': 'Attended, still in their queue',
+    'analysis finished': 'Implementation not decided yet',
+    'under implementation': 'Being evaluated or implemented',
+    'under planning': 'The measure planned',
+    'closed': 'Nothing left to do',
+}
 # Conditions read list and Yes / No fields of the catalog, the team and analyst, and "@attended"
 # (the call has been followed up or commented).
 ATTENDED_FIELD = '@attended'

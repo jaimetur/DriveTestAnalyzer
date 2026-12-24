@@ -96,6 +96,12 @@ class Panel:
         return output
 
 
+def _card_name(panel: Panel, left: float, top: float, name: str, width: float) -> None:
+    """The name of a compact card in capitals, a little smaller when it does not fit."""
+    size = next((points for points in (7.5, 7, 6.5) if panel.draw.textlength(name.upper(), font=_font(points, True)) <= _px(width)), 6)
+    panel.text(left, top, name.upper(), size, bold=True, color=MUTED, width=width)
+
+
 def _note_lines(panel: Panel, note: str, width: float, most: int) -> list[str]:
     """The note of a card in up to ``most`` lines; what does not fit stays in the last one, cut when it is drawn."""
     lines = ['']
@@ -121,8 +127,7 @@ def _kpi_row(panel: Panel, cards: list[tuple[str, str, str, str]], top: float, h
         # A card names its colour or is coloured as its kind.
         panel.card(left, top, width, height, kind if kind.startswith('#') else KPI_COLORS.get(kind, RASPBERRY))
         if compact:
-            size = next((points for points in (7.5, 7, 6.5) if panel.draw.textlength(label.upper(), font=_font(points, True)) <= _px(width - 0.24)), 6.5)
-            panel.text(left + 0.14, top + 0.15, label.upper(), size, bold=True, color=MUTED, width=width - 0.24)
+            _card_name(panel, left + 0.14, top + 0.15, label, width - 0.24)
             panel.text(left + 0.14, top + 0.3, value, 16, bold=True, color=DARK, width=width - 0.26)
             for line, text in enumerate(notes[index]):
                 panel.text(left + 0.14, top + height - 0.2 - 0.12 * (most - 1 - line), text, 7.5, color=MUTED, width=width - 0.24)
@@ -280,22 +285,19 @@ def progress_title(granularity_label: str, subtitle: str) -> SlideTitle:
     return SlideTitle('Progress View', period, subtitle)
 
 
-def _follow_up_cards(in_queues: int, first: int, first_name: str, assigned: int, attended: int, analysis: int,
+def _follow_up_cards(first: int, first_name: str, assigned: int, attended: int, analysis: int,
                      base: int, finished: int = 0, finished_name: str = '',
                      implementation: tuple[str, int] = ('', 0), planning: tuple[str, int] = ('', 0)) -> list[tuple[str, str, str, str]]:
-    """In Queues (the first status, Assigned and Under Analysis), the first status, Assigned and Attended, as Lifecycle & Phases, Progress
-    View and the In Queues badge of the page name and count them."""
-    return [('In Queues', _number(in_queues),
-             f'{_share(in_queues, base)} · {first_name or "Not Attended"} {_number(first)} + Assigned {_number(assigned)} + Under Analysis {_number(analysis)}',
-             'total'),
-            (first_name or 'Not Attended', _number(first), f'{_share(first, base)} nobody has them yet', 'commented'),
+    """The first status, Assigned, Under Analysis, the analysed statuses and Attended, as the Progress View of the page names and
+    counts them."""
+    return [(first_name or 'Not Attended', _number(first), f'{_share(first, base)} nobody has them yet', 'commented'),
             ('Assigned', _number(assigned), f'{_share(assigned, base)} given a team or an analyst, not attended yet', 'team'),
             ('Under Analysis', _number(analysis), f'{_share(analysis, base)} attended, still in their queue', 'attended'),
-            *([(finished_name, _number(finished), f'{_share(finished, base)} analysed, implementation not decided yet', 'closed')]
+            *([(finished_name, _number(finished), f'{_share(finished, base)} implementation not decided yet', 'closed')]
               if finished_name else []),
-            *([(implementation[0], _number(implementation[1]), f'{_share(implementation[1], base)} analysed, being evaluated or implemented', 'team')]
+            *([(implementation[0], _number(implementation[1]), f'{_share(implementation[1], base)} being evaluated or implemented', 'team')]
               if implementation[0] else []),
-            *([(planning[0], _number(planning[1]), f'{_share(planning[1], base)} analysed, the measure planned', 'commented')]
+            *([(planning[0], _number(planning[1]), f'{_share(planning[1], base)} the measure planned', 'commented')]
               if planning[0] else []),
             ('Attended', _number(attended), f'{_share(attended, base)} followed up, in any later status', 'open')]
 
@@ -308,9 +310,8 @@ def progress_view_panels(progress: dict[str, Any], options: dict[str, Any], gran
     # Every statistic counts the calls in a queue: the tracked calls (in no queue) are shown apart, in the last card. The
     # cards stand in the frames of the page: Open and Analysed, each with its total, and the figures of the follow-up.
     queued = int(summary.get('queued') or 0)
-    _in_queues, not_attended, assigned, analysis, *later, attended = _follow_up_cards(
-        int(summary.get('not_attended') or 0) + int(summary.get('in_analysis') or 0), int(summary.get('in_queues') or 0),
-        str(progress.get('first_status') or ''), int(summary.get('not_attended_assigned') or 0),
+    not_attended, assigned, analysis, *later, attended = _follow_up_cards(
+        int(summary.get('in_queues') or 0), str(progress.get('first_status') or ''), int(summary.get('not_attended_assigned') or 0),
         int(summary.get('queued_attended', summary.get('attended')) or 0), int(summary.get('in_analysis') or 0),
         queued, int(summary.get('analysis_finished') or 0), str(progress.get('finished_status') or ''),
         implementation=(str(progress.get('implementation_status') or ''), int(summary.get('under_implementation') or 0)),
@@ -321,8 +322,7 @@ def progress_view_panels(progress: dict[str, Any], options: dict[str, Any], gran
         ('Open', _number(summary.get('open')), f"{_share(int(summary.get('open') or 0), queued)} · waiting or under analysis", RASPBERRY,
          [not_attended, assigned, analysis]),
         ('Analysed', _number(analysed), f'{_share(analysed, queued)} · their analysis is done', '#2e8b57',
-         # In the frame of the analysed calls, their notes need not say so.
-         [*((label, value, note.replace(' analysed, ', ' '), kind) for label, value, note, kind in later), ('Closed', _number(closed), f'{_share(closed, queued)} nothing left to do', 'closed')]),
+         [*later, ('Closed', _number(closed), f'{_share(closed, queued)} nothing left to do', 'closed')]),
         ('Follow-up', '', 'times and activity', MUTED, [
             attended,
             ('First Follow-up', _days(summary.get('avg_days_to_first_follow_up')), 'Average from the call', 'team'),
@@ -1047,59 +1047,37 @@ def _pipeline_panel(lifecycle: dict[str, Any]) -> BytesIO:
     # The pipeline and its shares count only the calls in a queue: the tracked calls wait for nobody (shown apart).
     queued = int(lifecycle.get('queued', total) or 0)
     pipeline = lifecycle.get('pipeline') or []
-    closed = sum(item['count'] for item in pipeline if item.get('closed'))
-    closed_tracked = sum(int(item.get('tracked') or 0) for item in pipeline if item.get('closed'))
     # Each frame: its name, its statuses, its calls (the tracked ones apart), what they are and its colour.
     frames = [(name, list(lifecycle.get(f'{key}_statuses') or []), int(lifecycle.get(key) or 0),
                int(lifecycle.get(f'{key}_tracked') or 0), note, colour)
               for name, key, note, colour in (('Open', 'open', 'waiting or under analysis', RASPBERRY),
                                               ('Analysed', 'analysed', 'their analysis is done', '#2e8b57'))]
-    analysed_total, analysed_tracked = frames[1][2], frames[1][3]
     modes = lifecycle.get('modes') or {}
-    waiting = lifecycle.get('not_attended')
     panel = Panel()
     _kpi_row(panel, [
         ('Calls', _number(total), f'{_number(queued)} in a queue · {_number(total - queued)} tracked', 'total'),
+        # Only what the pipeline below does not tell, as the page (ticket #319).
+        ('Stalled', _number(lifecycle.get('stalled_total', 0)),
+         f"Assigned or under analysis, no change for {lifecycle.get('stalled_days', 14)}+ days", 'attended'),
         ('Automatic Status', _number(modes.get('auto', 0)), f"{_share(modes.get('auto', 0), total)} follow the Status Rules", 'team'),
         ('Status by Hand', _number(modes.get('manual', 0)), f"{_share(modes.get('manual', 0), total)} chosen by an analyst", 'commented'),
-        # In the order a call goes through: In Queues with its three statuses, Attended, then Analysed and its statuses, as
-        # the page.
-        *(lambda cards, implementation, planning: [
-            *cards[:4], cards[-1],
-            ('Analysed', _number(analysed_total), f'{_share(analysed_total, queued)} their analysis is done, closed or not{_tracked(analysed_tracked)}', 'closed'),
-            *cards[4:-1],
-            *([('Under Implementation', _number(implementation['count']),
-                f"{_share(int(implementation['count'] or 0), queued)} analysed, being evaluated or implemented{_tracked(implementation.get('tracked'))}",
-                'team')] if implementation else []),
-            *([('Under Planning', _number(planning['count']),
-                f"{_share(int(planning['count'] or 0), queued)} analysed, the measure planned{_tracked(planning.get('tracked'))}",
-                'commented')] if planning else [])])(
-            _follow_up_cards(int(lifecycle.get('in_queues_now') or 0), int((waiting or {}).get('count') or 0), str((waiting or {}).get('status') or ''),
-                             int(lifecycle.get('waiting_now') or 0) - int((waiting or {}).get('count') or 0),
-                             queued - int(lifecycle.get('waiting_now') or 0), int(lifecycle.get('analysis_now') or 0), queued,
-                             next((int(item.get('count') or 0) for item in pipeline if item.get('status') == lifecycle.get('finished_status')), 0),
-                             str(lifecycle.get('finished_status') or '')),
-            next((item for item in pipeline if item.get('status') == 'Under Implementation'), None),
-            next((item for item in pipeline if item.get('status') == 'Under Planning'), None)),
-        ('Stalled', _number(lifecycle.get('stalled_total', 0)), f"In analysis, no change for {lifecycle.get('stalled_days', 14)}+ days", 'attended'),
-        ('Closed', _number(closed), f'{_share(closed, queued)} closed{_tracked(closed_tracked)}', 'closed'),
-    ], 0, 0.95, compact=True)
+    ], 0, 0.8, compact=True)
     steps = [item for frame in frames for closing in (False, True) for item in pipeline
              if item['status'] in frame[1] and bool(item.get('closed')) is closing]
     # The bar with the share of each status.
-    x, bar_top = 0.0, 1.12
+    x, bar_top = 0.0, 0.94
     for item in steps:
         width = panel.width * item['count'] / max(1, queued)
         if width > 0:
             panel.draw.rectangle([_px(x), _px(bar_top), _px(x + width), _px(bar_top + 0.09)], fill=item.get('color') or '#b8c0c6')
         x += width
     # The cards: as wide as one another, with arrows between them, in the frame of their group.
-    arrow, pad, card_top, card_bottom = 0.32, 0.12, 1.62, panel.height - 0.16
+    arrow, pad, card_top, card_bottom = 0.32, 0.12, 1.44, panel.height - 0.16
     shown_frames = [frame for frame in frames if any(item['status'] in frame[1] for item in steps)]
     arrows = (len(steps) - 1) - max(0, len([item for item in steps if item.get('closed')]) - 1)
     width = (panel.width - arrows * arrow - 2 * pad * len(shown_frames)
              - 0.08 * max(0, len([item for item in steps if item.get('closed')]) - 1)) / max(1, len(steps))
-    head_top, rules_top = card_top + 0.2, card_top + 1.05
+    head_top, rules_top = card_top + 0.2, card_top + 1.4
     x = 0.0
     frame_left = None
     for index, item in enumerate(steps):
@@ -1124,11 +1102,15 @@ def _pipeline_panel(lifecycle: dict[str, Any]) -> BytesIO:
                                          radius=_px(0.1), fill='#f7fbf8')
         inner = width - 0.28
         name = str(item['status'])
-        panel.text(x + 0.14, head_top, name.upper(), 7.5, bold=True, color=MUTED, width=inner)
+        _card_name(panel, x + 0.14, head_top, name, inner)
         panel.text(x + 0.14, head_top + 0.2, _number(item['count']), 18, bold=True, color=DARK, width=inner)
         age = '' if item.get('avg_age_days') is None else f" · {item['avg_age_days']} d old on average"
-        panel.text(x + 0.14, head_top + 0.62, f"{_share(item['count'], queued)}{age}{_tracked(item.get('tracked'))}", 7.5,
-                   color=MUTED, width=inner)
+        # What its calls are, in up to two lines, then their share and age.
+        for line, text in enumerate(_note_lines(panel, str(item.get('note') or ''), inner, 2)):
+            panel.text(x + 0.14, head_top + 0.52 + 0.13 * line, text, 7.5, width=inner)
+        share = f"{_share(item['count'], queued)}{age}{_tracked(item.get('tracked'))}"
+        for line, text in enumerate(_note_lines(panel, share, inner, 2)):
+            panel.text(x + 0.14, head_top + 0.82 + 0.13 * line, text, 7.5, color=MUTED, width=inner)
         _dashes(panel, (x + 0.14, rules_top), (x + width - 0.14, rules_top))
         _rule_lines(panel, x + 0.14, rules_top + 0.2, inner, card_bottom - 0.14, item['status'], lifecycle)
         x += width

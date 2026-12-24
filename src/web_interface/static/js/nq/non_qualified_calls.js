@@ -2753,19 +2753,21 @@
     scroller.scrollLeft = scroller.scrollWidth;
   };
   // The title on the border of a frame of statuses: its name, its calls and what they are; a click shows them.
-  const groupHead = ({name, count = null, base = 0, note, pairs = null}) => {
+  const groupHead = ({name, count = null, base = 0, note, tracked = 0, pairs = null}) => {
     const head = drillCard(node('div', undefined, 'nq-pipeline-group-head'), {pairs});
     head.append(node('span', name, 'nq-pipeline-name'), ...(count === null ? [] : [node('strong', number(count))]),
-      node('span', count === null ? note : `${percent(count, base)} · ${note}`, 'nq-kpi-note'));
+      node('span', count === null ? note : percent(count, base), 'nq-kpi-note'));
+    // Beside its tracked calls, a phone has no room for what the group is.
+    if (count !== null) head.lastChild.append(node('span', ` · ${note}`, tracked ? 'nq-pipeline-group-what' : ''), trackedNote(tracked));
     return head;
   };
   const renderProgress = (progress) => {
     const summary = progress.summary;
     // The rates count only the prioritized calls: the tracked calls (in no queue) are shown apart.
-    const [, notAttended, assigned, analysis, ...later] = followUpCards({inQueues: (summary.not_attended || 0) + (summary.in_analysis || 0), first: summary.in_queues || 0,
+    const [notAttended, assigned, analysis, ...later] = followUpCards({first: summary.in_queues || 0,
       firstName: progress.first_status, assigned: summary.not_attended_assigned || 0,
       attended: summary.queued_attended ?? summary.attended, base: summary.queued, analysis: summary.in_analysis || 0,
-      finished: summary.analysis_finished || 0, finishedName: progress.finished_status, framed: true});
+      finished: summary.analysis_finished || 0, finishedName: progress.finished_status});
     const attended = later.pop();
     // The cards in the frames of the pipeline of Lifecycle & Phases: Open and Analysed, each with its total, and the figures
     // of the follow-up, which are no status.
@@ -3182,63 +3184,34 @@
   // first status, Assigned and Under Analysis); the first status (Not Attended), nobody has them yet; Assigned, given a
   // team or an analyst and not attended yet; Attended, the calls somebody attended,
   // in any later status.
-  const followUpCards = ({inQueues, first, firstName, assigned, attended, analysis, finished, finishedName, base, framed = false}) => [
-    drillCard(kpiCard('In Queues', number(inQueues), `${percent(inQueues, base)} · ${firstName || 'Not Attended'} ${number(first)} + Assigned ${number(assigned)} + Under Analysis ${number(analysis)}`, 'total'),
-      {pairs: [['state', 'queued_now']]}),
+  const followUpCards = ({first, firstName, assigned, attended, analysis, finished, finishedName, base}) => [
     drillCard(kpiCard(firstName || 'Not Attended', number(first), `${percent(first, base)} nobody has them yet`, 'commented'),
       {pairs: [['state', 'in_queues']]}),
     drillCard(kpiCard('Assigned', number(assigned), `${percent(assigned, base)} given a team or an analyst, not attended yet`, 'team'),
       {pairs: [['state', 'queued_assigned']]}),
-    // Under Analysis: attended and still in their queue; with the two before, they add up to In Queues.
+    // Under Analysis: attended and still in their queue; with the two before, they add up to Open.
     drillCard(kpiCard('Under Analysis', number(analysis), `${percent(analysis, base)} attended, still in their queue`, 'attended'),
       {pairs: [['state', 'queued_analysis']]}),
     // Analysis Finished: the analysis is done and its implementation not decided yet (out of the queues).
-    ...(finishedName ? [drillCard(kpiCard(finishedName, number(finished), `${percent(finished, base)} ${framed ? '' : 'analysed, '}implementation not decided yet`, 'closed'),
+    ...(finishedName ? [drillCard(kpiCard(finishedName, number(finished), `${percent(finished, base)} implementation not decided yet`, 'closed'),
       {pairs: [['status', finishedName], ['state', 'in_queue']]})] : []),
     drillCard(kpiCard('Attended', number(attended), `${percent(attended, base)} followed up, in any later status`, 'open'),
       {pairs: [['state', 'queued_attended']]}),
   ];
-  // The follow-up cards of Lifecycle & Phases, in the order a call goes through: In Queues with its three statuses,
-  // Attended, then Analysed (with the closed calls) and its statuses.
-  const IMPLEMENTATION_STATUS = 'Under Implementation';
-  const PLANNING_STATUS = 'Under Planning';
-  const lifecycleFollowUpCards = (life, queued) => {
-    const cards = followUpCards({inQueues: life.in_queues_now || 0, first: life.not_attended?.count || 0, firstName: life.not_attended?.status,
-      assigned: (life.waiting_now || 0) - (life.not_attended?.count || 0), attended: queued - (life.waiting_now || 0),
-      base: queued, analysis: life.analysis_now || 0, finishedName: life.finished_status,
-      finished: life.pipeline.find((item) => item.status === life.finished_status)?.count || 0});
-    const [inQueues, notAttended, assigned, analysis] = cards;
-    const attended = cards.at(-1);
-    const finished = life.finished_status ? cards.at(-2) : null;
-    const implementation = life.pipeline.find((item) => item.status === IMPLEMENTATION_STATUS);
-    const planning = life.pipeline.find((item) => item.status === PLANNING_STATUS);
-    const analysed = drillCard(kpiCard('Analysed', number(life.analysed), `${percent(life.analysed, queued)} their analysis is done, closed or not${trackedNote(life.analysed_tracked)}`, 'closed'),
-      {pairs: [['state', 'analysed']]});
-    return [inQueues, notAttended, assigned, analysis, attended, analysed, ...(finished ? [finished] : []),
-      ...(implementation ? [drillCard(kpiCard(IMPLEMENTATION_STATUS, number(implementation.count),
-        `${percent(implementation.count, queued)} analysed, being evaluated or implemented${trackedNote(implementation.tracked)}`, 'team'),
-      {pairs: [['status', IMPLEMENTATION_STATUS], ['state', 'in_queue']]})] : []),
-      ...(planning ? [drillCard(kpiCard(PLANNING_STATUS, number(planning.count),
-        `${percent(planning.count, queued)} analysed, the measure planned${trackedNote(planning.tracked)}`, 'commented'),
-      {pairs: [['status', PLANNING_STATUS], ['state', 'in_queue']]})] : [])];
-  };
   const renderLifecycle = (life) => {
     state.life = life;
     const total = life.total;
     // The pipeline and its shares count only the calls in a queue: the tracked calls wait for nobody.
     const queued = life.queued ?? total;
-    const closed = life.pipeline.filter((item) => item.closed).reduce((sum, item) => sum + item.count, 0);
-    const closedTracked = life.pipeline.filter((item) => item.closed).reduce((sum, item) => sum + (item.tracked || 0), 0);
+    // Only what the pipeline below does not tell: each status, Open and Analysed are there (ticket #319).
     $('nq-life-kpis').replaceChildren(
       drillCard(kpiCard('Calls', number(total), `${number(queued)} in a queue · ${number(total - queued)} tracked`, 'total'), {clear: ['status_mode']}),
+      drillCard(kpiCard('Stalled', number(life.stalled_total), `Assigned or under analysis, no change for ${life.stalled_days}+ days`, 'attended'),
+        {pairs: [['state', 'stalled']]}),
       drillCard(kpiCard('Automatic Status', number(life.modes.auto), `${percent(life.modes.auto, total)} follow the Status Rules`, 'team'),
         {pairs: [['status_mode', 'auto']]}),
       drillCard(kpiCard('Status by Hand', number(life.modes.manual), `${percent(life.modes.manual, total)} chosen by an analyst`, 'commented'),
         {pairs: [['status_mode', 'manual']]}),
-      ...lifecycleFollowUpCards(life, queued),
-      drillCard(kpiCard('Stalled', number(life.stalled_total), `Assigned or under analysis, no change for ${life.stalled_days}+ days`, 'attended'),
-        {pairs: [['state', 'stalled']]}),
-      drillCard(kpiCard('Closed', number(closed), `${percent(closed, queued)} closed${trackedNote(closedTracked)}`, 'closed'), {pairs: [['state', 'closed']]}),
     );
     // The pipeline in two frames, each with the total of its statuses: Open (the calls not analysed yet) and Analysed (those
     // that no longer depend on the analysts), the closed statuses last.
@@ -3256,7 +3229,7 @@
         if (index) flow.append(node('span', '→', 'nq-pipeline-arrow'));
         const frame = node('div', undefined, `nq-pipeline-group is-${group.state}`);
         frame.style.flexGrow = String(steps.filter((step) => group.names.includes(step.status)).length);
-        const head = groupHead({name: group.name, count: group.count, base: queued, note: `${group.note}${trackedNote(group.tracked)}`, pairs: [['state', group.state]]});
+        const head = groupHead({name: group.name, count: group.count, base: queued, note: group.note, tracked: group.tracked, pairs: [['state', group.state]]});
         hosts[group.state] = node('div', undefined, 'nq-pipeline-group-steps');
         frame.append(head, hosts[group.state]);
         flow.append(frame);
@@ -3274,6 +3247,7 @@
       // The first status is In Queues: its calls wait in their queue for somebody.
       const name = item.status;
       top.append(node('span', name, 'nq-pipeline-name'), node('strong', number(item.count)),
+        ...(item.note ? [node('span', item.note, 'nq-kpi-note nq-pipeline-what')] : []),
         node('span', `${percent(item.count, queued)}${item.avg_age_days === null ? '' : ` · ${item.avg_age_days} d old on average`}${trackedNote(item.tracked)}`, 'nq-kpi-note'));
       // The statuses whose calls the queues list (tickets #172, #173).
       if (item.in_queue) top.append(node('span', 'In Queue', 'nq-pipeline-queue-tag'));
@@ -3283,6 +3257,11 @@
       step.title = `Show only the calls ${item.status}`;
       step.addEventListener('click', () => selectOnly('status', item.status));
       host.append(step);
+    });
+    // On a phone, two cards per row: the last one of an odd number takes its row.
+    Object.values(hosts).forEach((host) => {
+      const cards = host.querySelectorAll('.nq-pipeline-step');
+      if (cards.length % 2) cards[cards.length - 1].classList.add('is-alone');
     });
     pipeline.append(flow);
     // RCA Identification, then one card per phase field: how its values split the calls.
