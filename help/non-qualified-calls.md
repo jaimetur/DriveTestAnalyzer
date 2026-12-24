@@ -1219,7 +1219,7 @@ The history of the calls keeps the values as written, and the former values are 
 
 On a phone the page fits the width of the screen:
 
-- **Tables of Progress and Lifecycle:** whole, with nothing to scroll. The progress per period and the **Stalled Open Calls** keep their main columns, and a line below each row gives its other figures (those at 0 left out); lists of more than 20 rows scroll down in their card.
+- **Tables of Progress and Lifecycle:** whole, with nothing to scroll. The progress per period has its titles upright and the moves to each status in a line below each period; the **Stalled Open Calls** keep their main columns and give the others in a line below (what is at 0 is left out); lists of more than 20 rows scroll down in their card.
 - **Sections bar:** floats above the bar of the modules with the NQ Analysis Configuration beside it, showing the section being read between the arrows to the previous and next one (a tap lists every section).
 - **Top of the page:** the introduction shows its first two lines (**More**, at its top right, shows it whole); the filters applied are small chips; the call count and **Reindex** share a row; filters and indicators go two per row; the tabs of the NQ Rate, the Root Cause Sources and the call scroll sideways, and the tables of the Designs keep their first column in view.
 - **Table:** stays a table, scrolled sideways, with its header and pages, so a call is found at a glance.

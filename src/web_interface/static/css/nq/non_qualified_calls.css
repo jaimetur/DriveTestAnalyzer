@@ -1622,13 +1622,17 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
   .nq-progress-section .nq-table-wrap:has(> :is(#nq-timeline-table, #nq-life-stalled)) { overflow-x: hidden; }
   :is(#nq-timeline-table, #nq-life-stalled) { display: block; min-width: 0; }
   :is(#nq-timeline-table, #nq-life-stalled) :is(thead, tbody) { display: block; }
-  :is(#nq-timeline-table, #nq-life-stalled) tr { display: grid; grid-template-columns: minmax(0, 1fr) 3.5rem 3.6rem 3rem 3.4rem; align-items: center; border-bottom: 1px solid var(--nq-border); }
+  :is(#nq-timeline-table, #nq-life-stalled) tr { display: grid; grid-template-columns: 4rem 1.5fr 1.5fr 1.3fr 1.4fr 1.3fr 1.25fr 1.25fr 1.6fr 1.6fr 1.75fr; align-items: center; border-bottom: 1px solid var(--nq-border); }
   :is(#nq-timeline-table, #nq-life-stalled) thead tr { background: #f6dbe4; }
   #nq-life-stalled tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 3.9rem; }
   :is(#nq-timeline-table, #nq-life-stalled) :is(th, td) { padding: .35rem .3rem; border: 0; font-size: .76rem; line-height: 1.2; }
   :is(#nq-timeline-table, #nq-life-stalled) th { font-size: .68rem; letter-spacing: 0; text-transform: none; }
   :is(#nq-timeline-table, #nq-life-stalled) :is(th, td):first-child { position: static; box-shadow: none; background: none; }
-  :is(#nq-timeline-table th:not(:first-child), #nq-life-stalled th:nth-child(5)) { text-align: right; }
+  #nq-life-stalled th:nth-child(5) { text-align: right; }
+  #nq-timeline-table thead tr { align-items: end; }
+  #nq-timeline-table :is(th, td):first-child { padding-right: 0; font-size: .7rem; }
+  #nq-timeline-table th:not(:first-child) { justify-self: center; padding: .3rem 0; writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
+  #nq-timeline-table td.nq-number { padding-inline: 0; font-size: .7rem; text-align: center; }
   :is(#nq-timeline-table, #nq-life-stalled) .nq-desktop-cell { display: none; }
   :is(#nq-timeline-table, #nq-life-stalled) .nq-empty { grid-column: 1 / -1; }
   .nq-stats-table .nq-phone-line { display: block; grid-column: 1 / -1; padding-top: 0; color: var(--nq-muted, #7b6670); font-size: .7rem; text-align: left; }
