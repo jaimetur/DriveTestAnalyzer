@@ -3427,8 +3427,17 @@
     const table = $('nq-sources-matrix');
     const head = node('thead');
     const headRow = node('tr');
-    headRow.append(node('th', `${MATRIX_SOURCES[source]} ↓ · Analysts Classification →`));
-    matrix.columns.forEach((column) => headRow.append(node('th', column)));
+    // (On phones the corner is two short lines and the names of the columns are upright, so that the whole table fits.)
+    const corner = node('th');
+    const across = node('span', 'Analysts');
+    across.append(node('span', ' Classification', 'nq-matrix-wide'), ' →');
+    corner.append(node('span', `${MATRIX_SOURCES[source]} ↓`), node('span', ' · ', 'nq-matrix-wide'), across);
+    headRow.append(corner);
+    matrix.columns.forEach((column) => {
+      const name = node('th');
+      name.append(node('span', column));
+      headRow.append(name);
+    });
     head.append(headRow);
     const body = node('tbody');
     const highest = Math.max(1, ...matrix.cells.flat());
@@ -3437,7 +3446,7 @@
       row.append(node('th', name));
       matrix.columns.forEach((column, columnIndex) => {
         const count = matrix.cells[rowIndex][columnIndex];
-        const cell = node('td', count ? number(count) : '·', `nq-number nq-matrix-cell${name === column ? ' is-match' : ''}`);
+        const cell = node('td', count ? number(count) : '·', `nq-number nq-matrix-cell${name === column ? ' is-match' : ''}${count > 99 ? ' is-long' : ''}`);
         if (count) cell.style.background = heat(count, highest)[0];
         const title = `${name} → ${column}: ${number(count)} calls${name === column ? ' (the analysts agree)' : ''}`;
         // A cell with calls filters the calls it counts (one cell at a time); clicking it again removes the filter.

@@ -1138,6 +1138,22 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
 .nq-sources-panel [data-nq-source-card]:not(.is-shown), #nq-sources-matrix-section[hidden], #nq-sources-matrix-tabs[hidden] { display: none; }
 @media (max-width: 1500px) { .nq-sources-panel .nq-hierarchies { grid-template-columns: repeat(min(var(--nq-sources-shown, 4), 2), minmax(0, 1fr)); } }
 @media (max-width: 900px) { .nq-sources-panel .nq-hierarchies { grid-template-columns: minmax(0, 1fr); } }
+/* On phones the whole table of an RCA against the analysts fits the screen: upright column names, narrow cells, no scrolling. */
+@media (max-width: 900px) {
+  .nq-sources-panel .nq-matrix-section .nq-table-wrap { max-height: none; overflow: hidden; }
+  .nq-sources-panel .nq-matrix { table-layout: fixed; width: 100%; min-width: 0; }
+  .nq-sources-panel .nq-matrix thead th .nq-matrix-wide { display: none !important; }
+  .nq-sources-panel .nq-matrix thead th { position: static; padding: 6px 0; vertical-align: bottom; }
+  .nq-sources-panel .nq-matrix thead th:first-child { width: 5.3rem; padding: 6px 4px; font-size: .6rem; white-space: normal; }
+  .nq-sources-panel .nq-matrix thead th:first-child > span { display: block; }
+  .nq-sources-panel .nq-matrix thead th:first-child > span:last-child { margin-top: .7rem; }
+  .nq-sources-panel .nq-matrix thead th:not(:first-child) > span { display: block; margin: 0 auto; writing-mode: vertical-rl; transform: rotate(180deg); font-size: .66rem; letter-spacing: 0; line-height: 1.1; text-align: left; text-transform: none; white-space: nowrap; }
+  .nq-sources-panel .nq-matrix tbody th:first-child { position: static; padding: 4px; background: #fbeef3; box-shadow: none; font-size: .66rem; line-height: 1.15; vertical-align: middle; white-space: normal; }
+  .nq-sources-panel .nq-matrix tbody td { height: 2.1rem; padding: 0; border-left: 1px solid #f4e1e8; font-size: .66rem; letter-spacing: -.04em; text-align: center; }
+  .nq-sources-panel .nq-matrix tbody td.is-long { font-size: .48rem; }
+  .nq-sources-panel .nq-matrix tbody td.is-match { outline-width: 1.5px; outline-offset: -1.5px; }
+  .nq-sources-panel .nq-matrix tbody td.nq-empty { padding: 1rem; letter-spacing: 0; white-space: normal; }
+}
 .nq-hierarchy-note { margin: -.3rem 0 .4rem; font-size: .76rem; }
 .non-qualified-calls .nq-hierarchy-row.is-category { font-weight: 800; }
 .non-qualified-calls .nq-hierarchy-row.is-cause { padding-left: 1.2rem; color: var(--nq-muted); font-size: .76rem; }
