@@ -10984,7 +10984,7 @@ def server_alarm_digest(config, *, moment=None):
                                  access_guard.events(repository, hours=24))
     body = alarm_digest.page(__app_name__, day, found, f'{base}/super-admin#server-alarms' if base else '')
     if notifications.deliver(repository, kind='server_alarm', recipients=recipients, subject=subject, html_body=body,
-                             details={'summary': {key: found[key] for key in ('requests', 'errors', 'automatic', 'users', 'verdict')}},
+                             details={'summary': {key: found[key] for key in ('actions', 'requests', 'errors', 'automatic', 'users', 'verdict')}},
                              switch='notify_server_alarms', background=False):
         repository.set_application_state(key, day)
 

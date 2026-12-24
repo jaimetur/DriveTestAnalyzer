@@ -126,7 +126,7 @@ services:
       - bash
       - -c
       - exec docker-entrypoint.sh postgres -c max_connections=$$(( ${DTA_DATABASE_POOL_MAX:-20} * (${WEB_PROCESSES:-1} + ${BACKGROUND_WORKERS:-0}) + 120 )) ${POSTGRES_OPTIONS:-}
-    shm_size: 512mb
+    shm_size: ${POSTGRES_SHARED_MEMORY:-512mb}
     healthcheck: {test: ["CMD-SHELL", "pg_isready -U drivetest -d drivetest"], interval: 10s, timeout: 5s, retries: 10}
     restart: unless-stopped
     logging: *logging
@@ -136,7 +136,7 @@ services:
     profiles: [postgres]
     container_name: ${CONTAINER_NAME}-redis-cache
     # (Only what can be worked out again: nothing on disk, the oldest goes first.)
-    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "16gb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "${REDIS_MEMORY:-16gb}", "--maxmemory-policy", "allkeys-lru"]
     healthcheck: {test: ["CMD", "redis-cli", "ping"], interval: 10s, timeout: 5s, retries: 10}
     restart: unless-stopped
     logging: *logging

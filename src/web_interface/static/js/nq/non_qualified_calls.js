@@ -2351,23 +2351,29 @@
   };
   // The panels whose own data is being read.
   const panelsLoading = new Set();
-  // The panels read their data two at a time, in their order on the page. Asked for all at once they only waited for
+  // The panels read their data three at a time (with the values of the filters, four requests), in their order on the page. Asked for all at once they only waited for
   // each other on the server (each one reads the calls of the filters), so the first ones arrived with the last, and
   // the list of calls of the next filter behind all of them.
-  const PANELS_AT_ONCE = 2;
+  const PANELS_AT_ONCE = 3;
   let panelsReading = 0;
   const panelsWaiting = [];
   const panelsQueued = new Map();
-  const readPanel = (name, read) => {
+  // ``quiet``: the page keeps itself current (after a save, or every minute), as its list of calls: nobody waits for it.
+  const readPanel = (name, read, quiet) => {
     // A panel already waiting for its turn is not asked for again: it reads the filters as they are when it starts.
-    if (panelsQueued.has(name)) return panelsQueued.get(name);
+    const queued = panelsQueued.get(name);
+    if (queued) {
+      queued.quiet = queued.quiet && quiet;
+      return queued.reading;
+    }
+    const entry = {quiet, reading: null};
     let started = false;
     const reading = new Promise((resolve, reject) => {
       const start = () => {
         started = true;
         panelsQueued.delete(name);
         panelsReading += 1;
-        Promise.resolve().then(read).then(resolve, reject).finally(() => {
+        Promise.resolve().then(() => (entry.quiet ? window.automaticRequests(read) : read())).then(resolve, reject).finally(() => {
           panelsReading -= 1;
           panelsWaiting.shift()?.();
         });
@@ -2375,15 +2381,16 @@
       if (panelsReading < PANELS_AT_ONCE) start();
       else panelsWaiting.push(start);
     });
-    if (!started) panelsQueued.set(name, reading);
+    entry.reading = reading;
+    if (!started) panelsQueued.set(name, entry);
     return reading;
   };
-  const withLoadingBar = (name, load) => async (...args) => {
+  const withLoadingBar = (name, load) => async ({quiet = false} = {}) => {
     const panel = panelOf(name);
     showPanelLoading(panel);
     panelsLoading.add(panel);
     try {
-      return await (args.length ? load(...args) : readPanel(name, load));
+      return await readPanel(name, load, quiet);
     } finally {
       panelsLoading.delete(panel);
       hidePanelLoading(panel);
@@ -2517,7 +2524,7 @@
       Object.entries(PANEL_LOADERS).forEach(([name, load]) => {
         if (panelShown(name)) {
           state.stale.delete(name);
-          void load();
+          void load({quiet});
         } else {
           state.stale.add(name);
         }

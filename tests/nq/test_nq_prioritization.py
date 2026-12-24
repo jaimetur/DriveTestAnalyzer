@@ -1318,6 +1318,22 @@ def test_excluded_calls_lose_no_points(prioritized):
     assert not nq_prioritization.needs_calculation(core.repository)
 
 
+def test_only_the_calls_that_changed_are_written_again(prioritized, monkeypatch):
+    monkeypatch.setattr(nq_prioritization, 'WRITE_ROWS', 2)
+    nq_prioritization.calculate(core.repository)
+    before = priority_rows()
+    assert nq_prioritization.calculate(core.repository)['written'] == 0 and priority_rows() == before
+    key, other = list(before)[:2]
+    with core.repository.connection() as connection:
+        connection.execute(f"UPDATE {nq_prioritization.PRIORITY_TABLE} SET place_label = 'Elsewhere' WHERE call_key = ?", (key,))
+        connection.execute(f'DELETE FROM {nq_prioritization.PRIORITY_TABLE} WHERE call_key = ?', (other,))
+    assert nq_prioritization.calculate(core.repository)['written'] == 2
+    after = priority_rows()
+    # (priority_filled is of the rules, not of the calculation: it went with the row deleted.)
+    drop = lambda rows: {name: {**row, 'updated_at': '', 'priority_filled': ''} for name, row in rows.items()}
+    assert drop(after) == drop(before)
+
+
 def test_campaigns_wait_for_the_scoring_history(client, tmp_path):
     enable_module()
     core.repository.replace_scoring_configuration(load_initial_scoring_configuration())

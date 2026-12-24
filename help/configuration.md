@@ -110,7 +110,9 @@ These values are consumed by Compose rather than by the Python application:
 | `COMPOSE_PROFILES` | What starts: `web-${WEB_PROCESSES},background-${BACKGROUND_WORKERS}`, written so. `postgres` before them starts the PostgreSQL (`db`) and Redis (`cache`) containers with the application, reachable only by it; then set `POSTGRES_PASSWORD`, `DATABASE_URL` and `REDIS_URL` too (see `docker/.env`). |
 | `POSTGRES_PASSWORD` | Password of the PostgreSQL database of the `db` container: long and random, also written in `DATABASE_URL`. |
 | `HOST_POSTGRES_DIR` | Host directory of the PostgreSQL data. |
-| `POSTGRES_OPTIONS` | More settings of the PostgreSQL server, such as `-c shared_buffers=1GB`. Its `max_connections` is worked out from the processes. |
+| `POSTGRES_OPTIONS` | More settings of the PostgreSQL server, such as `-c shared_buffers=8GB -c work_mem=32MB` on a machine with 128 GB. Its `max_connections` is worked out from the processes. |
+| `POSTGRES_SHARED_MEMORY` | Shared memory of the `db` container, for the queries PostgreSQL splits among several processes (`512mb` by default); raise it with `work_mem`. |
+| `REDIS_MEMORY` | Memory of the Redis cache (`16gb` by default). Once full, it removes the values not used for longest. |
 
 Production publishes the load balancer on `APP_PORT` and each web process on `127.0.0.1`, from `7201`; development maps `${APP_DEV_PORT}:7200`. `APP_ASSETS_DIR=/app/assets` points to assets bundled in the image, so the standard Compose files persist only config and data.
 

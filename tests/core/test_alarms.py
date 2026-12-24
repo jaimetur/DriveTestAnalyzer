@@ -260,7 +260,7 @@ def test_reminder_interval_and_daily_summary(client, monkeypatch):
         for _ in range(2):
             core.server_alarm_digest({'daily': True}, moment=start)
         body = sent[0]['html_body']
-        assert len(sent) == 1 and all(text in body for text in ('Server performance', 'User requests', 'Heavy work', 'Alarms'))
+        assert len(sent) == 1 and all(text in body for text in ('Server performance', 'User actions', 'Heavy work', 'Alarms'))
         assert sent[0]['details']['summary']['verdict'] == 'critical'
     finally:
         core.repository.delete_application_state('server_alarm_digest_day')
@@ -630,28 +630,32 @@ def test_a_single_request_gives_its_own_time():
 
 def test_the_daily_summary_tells_what_the_day_was_like():
     from src.modules.core import alarm_digest
-    def minute(hour, at, p95, count=40, errors=0):
-        stats = {'count': count * 5, 'errors': errors, 'p95_ms': p95, 'p99_ms': p95 * 2}
-        return {'minute': f'2026-12-17T{hour:02d}:{at:02d}', 'requests': stats, 'automatic': {'count': 500, 'errors': 0},
-                'groups': {'interactive': stats, 'heavy': {'count': 1, 'p95_ms': 90000, 'p99_ms': 90000}}, 'cpu': 20 + hour, 'memory': 30,
-                'disk': 34, 'jobs': {'interactive_seconds': 1.5 if hour == 9 else 0}, 'users': hour % 5}
-    samples = [minute(hour, at, 7000 if hour == 16 else 400, errors=5 if hour == 16 else 0) for hour in range(8, 18) for at in range(0, 60, 10)]
-    before = [dict(minute(10, at, 400, count=20), minute=f'2026-12-16T10:{at:02d}') for at in range(0, 60, 10)]
+    def minute(hour, at, seconds, count=40, errors=0, day='2026-12-17'):
+        bound = request_metrics.bucket_bound(seconds * 1000)
+        row = {'count': count, 'times': {str(bound): count}, 'max_ms': seconds * 1000}
+        return {'minute': f'{day}T{hour:02d}:{at:02d}', 'requests': {'count': count * 15, 'errors': errors}, 'automatic': {'count': 500, 'jobs': 5},
+                'cpu': 20 + hour, 'memory': 30, 'disk': 34, 'jobs': {'interactive_seconds': 1.5 if hour == 9 else 0}, 'users': hour % 5,
+                'actions': {f'{day}T{hour:02d}': {'visits': 1, 'interactive': row, 'heavy': {'count': 1, 'times': {'90000': 1}, 'max_ms': 90000}}}}
+    samples = [minute(hour, at, 7 if hour == 16 else .4, errors=5 if hour == 16 else 0) for hour in range(8, 18) for at in range(0, 60, 10)]
+    before = [minute(10, at, .4, count=19, day='2026-12-16') for at in range(0, 60, 10)]
     states = [{'label': 'Disk used', 'severity': 'critical', 'raised': 1, 'raised_at': '2026-12-10T08:00:00+00:00', 'cleared_at': ''},
               {'label': 'Old one', 'severity': 'warning', 'raised': 0, 'raised_at': '2026-12-12T08:00:00+00:00', 'cleared_at': '2026-12-12T09:00:00+00:00'}]
     found = alarm_digest.figures(samples, before, alarms.DEFAULTS, states, '2026-12-17T08:00')
-    assert (found['requests'], found['errors'], found['automatic'], found['users']) == (2400, 6, 6000, 4)
-    assert found['before']['requests'] == 120 and found['errors_percent'] == 0.25
+    # What the users did, as Last 24 Hours counts it, not their requests.
+    assert (found['actions'], found['requests'], found['errors'], found['automatic'], found['users']) == (2460, 7200, 6, 60, 4)
+    assert found['before']['actions'] == 120
     clicks, _calculations, heavy = found['types']
-    assert clicks['p95'] | {'minutes': 60} == clicks['p95'] and clicks['p95']['within_percent'] == 90
-    assert (clicks['p95']['usual_level'], clicks['p95']['peak_level'], clicks['p99']['peak_ms']) == ('goal', 'critical', 14000)
-    # (Too few requests to judge: the heavy work of the day has no times.)
-    assert heavy['requests'] == 12 and heavy['p95']['minutes'] == 0 and heavy['p95']['usual_level'] == ''
+    assert clicks['actions'] == 2400 and clicks['p95']['within_percent'] == 90
+    assert (clicks['p95']['worst_level'], clicks['p99']['worst_ms']) == ('critical', 7000)
+    assert heavy['actions'] == 60 and heavy['p95']['day_level'] == 'critical'
     assert len(found['hours']) == 10 and found['hours_within_goal'] == 9 and [hour['hour'] for hour in found['slowest']] == ['16']
+    # A day before the actions were counted is not compared.
+    older = [{key: value for key, value in sample.items() if key != 'actions'} for sample in before]
+    assert alarm_digest.figures(samples, older, alarms.DEFAULTS, states, '2026-12-17T08:00')['before']['actions'] is None
     # An alarm still raised is told, one of days ago is not.
     assert [item['label'] for item in found['alarms']] == ['Disk used'] and found['verdict'] == 'critical'
     assert found['machine']['cpu_max'] == 37 and found['machine']['wait_max'] == 1.5
     page = alarm_digest.page('DT Analyzer', '2026-12-18', found, 'https://server.example/super-admin#server-alarms')
     assert 'Critical alarms raised during the day' in page and 'still raised' in page and '<script' not in page and 'class=' not in page
     empty = alarm_digest.figures([], [], alarms.DEFAULTS, [], '2026-12-17T08:00')
-    assert empty['verdict'] == '' and 'No requests of users' in alarm_digest.page('DT Analyzer', '2026-12-18', empty)
+    assert empty['verdict'] == '' and 'No actions of users' in alarm_digest.page('DT Analyzer', '2026-12-18', empty)

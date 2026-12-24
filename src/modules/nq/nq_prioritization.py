@@ -2432,6 +2432,10 @@ def _node_lookup(repository: Any) -> Callable[[dict[str, Any], tuple[str, int]],
     return nq.node_site_lookup(repository)
 
 
+# The calls written in each transaction of the calculation.
+WRITE_ROWS = 1000
+
+
 def calculate(repository: Any, progress: Callable[[int, int, str], None] | None = None, *,
               username: str = SYSTEM_USER) -> dict[str, Any]:
     """Calculate the scoring impact and the repetitions of every Non-Qualified Call, then apply the rules."""
@@ -2551,10 +2555,19 @@ def calculate(repository: Any, progress: Callable[[int, int, str], None] | None 
     ensure_tables(repository)
     columns = ('call_key', 'campaign_key', 'impact_state', 'impact_points', 'impact_level', 'impact_kpis', 'impact_json', 'place_key',
                'place_label', 'updated_at', 'final_list', 'expected_points', 'expected_campaign', 'drive', 'isd_km', *GROUP_FIELDS)
+    # Only the calls whose values changed are written, a few at a time: every write of the workspace (saving a call, the
+    # filters of a user) waits while one is going on, and writing them all took over a minute.
+    compared = [index for index, name in enumerate(columns) if name != 'updated_at']
     with repository.connection() as connection:
-        connection.executemany(
-            f"INSERT INTO {PRIORITY_TABLE} ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)}) ON CONFLICT(call_key) DO UPDATE SET "
-            + ', '.join(f'{name} = excluded.{name}' for name in columns[1:]), values)
+        stored = {row['call_key']: tuple(row[columns[index]] for index in compared) for row in connection.execute(
+            f"SELECT {', '.join(columns)} FROM {PRIORITY_TABLE}")}
+    changes = [value for value in values if stored.get(value[0]) != tuple(value[index] for index in compared)]
+    for begin in range(0, len(changes), WRITE_ROWS):
+        with repository.connection() as connection:
+            connection.executemany(
+                f"INSERT INTO {PRIORITY_TABLE} ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)}) ON CONFLICT(call_key) DO UPDATE SET "
+                + ', '.join(f'{name} = excluded.{name}' for name in columns[1:]), changes[begin:begin + WRITE_ROWS])
+    with repository.connection() as connection:
         connection.execute(f'DELETE FROM {PRIORITY_TABLE} WHERE call_key NOT IN (SELECT value FROM json_each(?))',
                            (json.dumps([call['call_key'] for call in calls]),))
         connection.execute(f'DELETE FROM {PRIORITY_CAMPAIGNS_TABLE}')
@@ -2563,7 +2576,7 @@ def calculate(repository: Any, progress: Callable[[int, int, str], None] | None 
             'calculated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', campaigns)
     applied = apply_rules(repository, username, settings)
     summary = {
-        'calculated_at': now, 'seconds': round(time.monotonic() - started, 1), 'calls': len(calls), 'version': IMPACT_VERSION,
+        'calculated_at': now, 'seconds': round(time.monotonic() - started, 1), 'calls': len(calls), 'written': len(changes), 'version': IMPACT_VERSION,
         'campaigns': len(campaigns), 'scored': sum(1 for item in impacts.values() if item['state'] == SCORED),
         'pending': sum(1 for item in impacts.values() if item['state'] == PENDING),
         'repeated': sum(1 for value in values if value[len(columns) - len(GROUP_FIELDS) + GROUP_FIELDS.index('repeated')] == 'Yes'), **applied,
