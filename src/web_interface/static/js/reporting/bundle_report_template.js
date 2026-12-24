@@ -524,14 +524,16 @@
       saved.include_suggestions ? '1' : '');
     const notClassified = check('Show Not classified calls', saved.show_not_classified);
     const empty = check('Show calls without a value in the phases', saved.show_empty);
+    const unused = check('Show values without calls in the phases', saved.show_unused);
     const grid = node('div', undefined, 'brt-option-grid');
     grid.append(periods, calls, suggestions);
     const flags = node('div', undefined, 'brt-inline');
-    flags.append(notClassified, empty);
+    flags.append(notClassified, empty, unused);
     box.append(grid, flags);
     box.collect = () => ({
       granularity: periods.input.value, open_only: calls.input.value === '1', include_suggestions: suggestions.input.value === '1',
       show_not_classified: notClassified.box.checked, show_empty: empty.box.checked,
+      show_unused: unused.box.checked,
     });
     return box;
   }

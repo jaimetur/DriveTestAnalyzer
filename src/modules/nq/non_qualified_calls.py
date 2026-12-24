@@ -12661,6 +12661,7 @@ def install_non_qualified_calls_routes(core: Any) -> None:
         # The PowerPoint and Word follow these checkboxes of the page (both unchecked by default).
         show_not_classified: bool = False
         show_empty: bool = False
+        show_unused: bool = False
 
     class ExportPayload(BaseModel):
         filters: dict[str, Any] = Field(default_factory=dict)
@@ -12925,9 +12926,10 @@ def install_non_qualified_calls_routes(core: Any) -> None:
         executive, progress, options, lines = summary_parts(repository, filters, user.username, granularity,
                                                             include_suggestions)
         # A Bundle Report Template chooses the charts and tables (``components``) and whether the Root Cause Analysis shows
-        # the Not classified calls and the Lifecycle the calls without a value.
+        # the Not classified calls and the Lifecycle the calls without a value and the values without calls.
         options = {**options, 'show_not_classified': str(settings.get('show_not_classified') or '') == '1',
-                   'show_empty': str(settings.get('show_empty') or '') == '1'}
+                   'show_empty': str(settings.get('show_empty') or '') == '1',
+                   'show_unused': str(settings.get('show_unused') or '') == '1'}
         components = [str(value) for value in settings['components']] if isinstance(settings.get('components'), list) else None
         # A Bundle Report Template composes the deck of the module itself.
         compose = settings.get('compose', True) is not False
@@ -13965,7 +13967,8 @@ def install_non_qualified_calls_routes(core: Any) -> None:
         repository = workspace_repository(user)
         executive, progress, options, lines = summary_parts(repository, payload.filters, user.username, payload.granularity,
                                                             payload.include_suggestions)
-        options = {**options, 'show_not_classified': payload.show_not_classified, 'show_empty': payload.show_empty}
+        options = {**options, 'show_not_classified': payload.show_not_classified, 'show_empty': payload.show_empty,
+                   'show_unused': payload.show_unused}
         suffix = '.pptx' if export_format == 'powerpoint' else '.docx'
         stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         name = re.sub(r'[^A-Za-z0-9._ -]+', '_', f'{stamp} - Non-Qualified Calls - {core.active_workspace.name}{suffix}')

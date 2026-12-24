@@ -361,7 +361,10 @@
       <div class="nq-kpis" id="nq-life-kpis"></div>
       <section class="nq-progress-section"><h3>NQ Call Status Pipeline</h3><div class="nq-pipeline" id="nq-life-pipeline"></div></section>
       {# The calls without a value of a phase field (Empty) are left out of its card unless shown. #}
-      <label class="nq-toggle nq-phase-empty-toggle"><input type="checkbox" id="nq-life-show-empty"> Show Empty Status</label>
+      <div class="nq-phase-toggles">
+        <label class="nq-toggle" title="Add the calls without a value (Empty) to the phase cards"><input type="checkbox" id="nq-life-show-empty"> Show Empty Status</label>
+        <label class="nq-toggle" title="List also the values of each phase that no call has"><input type="checkbox" id="nq-life-show-unused"> Show Values without Calls</label>
+      </div>
       <div class="nq-phase-cards" id="nq-life-phases"></div>
       <div class="nq-progress-grid">
         <section class="nq-progress-section"><h3>Time in Each Status</h3><div class="nq-table-wrap"><table class="nq-table nq-stats-table" id="nq-life-times"></table></div></section>

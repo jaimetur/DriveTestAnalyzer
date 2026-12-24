@@ -3272,7 +3272,10 @@
     }] : [];
     // Every phase card in one row; a field with many values goes below, across the panel, its values in columns from
     // the most frequent.
-    const phases = [...rcaPhase, ...life.phases];
+    // The values no call has are left out unless Show Values without Calls is checked (one that filters the calls stays).
+    const showUnused = $('nq-life-show-unused').checked;
+    const phases = [...rcaPhase, ...life.phases.map((phase) => ({...phase,
+      items: phase.items.filter((item) => showUnused || item.count || isDrilled([[`field:${phase.key}`, item.value]]))}))];
     const isWide = (phase) => phase.items.length > WIDE_PHASE_VALUES;
     $('nq-life-phases').style.setProperty('--nq-phase-count', String(phases.filter((phase) => !isWide(phase)).length || 1));
     $('nq-life-phases').replaceChildren(...[...phases.filter((phase) => !isWide(phase)), ...phases.filter(isWide)].map((phase) => {
@@ -3331,7 +3334,7 @@
       row.addEventListener('keydown', (event) => { if (event.key === 'Enter') openDetail(item.call_key); });
     });
   };
-  $('nq-life-show-empty').addEventListener('change', () => { if (state.life) renderLifecycle(state.life); });
+  ['nq-life-show-empty', 'nq-life-show-unused'].forEach((id) => $(id).addEventListener('change', () => { if (state.life) renderLifecycle(state.life); }));
   let lifeToken = 0;
   async function loadLifecycle() {
     const token = ++lifeToken;
@@ -7141,7 +7144,8 @@
       const response = await fetch(`/api/non-qualified-calls/export/${kind}`, {
         method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({filters: currentFilters(), granularity: $('nq-granularity').value, include_suggestions: false,
-          show_not_classified: $('nq-root-show-unclassified').checked, show_empty: $('nq-life-show-empty').checked}),
+          show_not_classified: $('nq-root-show-unclassified').checked, show_empty: $('nq-life-show-empty').checked,
+          show_unused: $('nq-life-show-unused').checked}),
       });
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));

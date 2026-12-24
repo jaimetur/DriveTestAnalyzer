@@ -1303,6 +1303,8 @@ def test_admins_import_the_analyses_of_the_previous_tool_by_join_id(client, tmp_
     assert 'grid-template-rows: auto auto auto auto minmax(0, 1fr); width: min(620px, 100vw);' in styles
     # The phase cards leave out the calls without a value unless Show Empty Status (unchecked) is checked.
     assert '<input type="checkbox" id="nq-life-show-empty"> Show Empty Status</label>' in page
+    # Nor list the values no call has unless Show Values without Calls (unchecked) is checked (ticket #320).
+    assert '<input type="checkbox" id="nq-life-show-unused"> Show Values without Calls</label>' in page
     assert "const base = phase.drill || showEmpty ? queued : items.reduce((sum, item) => sum + item.count, 0);" in script
     # The rules of the pipeline cards start on one line, Open frames the phase statuses and the phase cards share a row.
     assert "const top = node('div', undefined, 'nq-pipeline-head');" in script and "'nq-pipeline-group-head'" in script
@@ -2156,13 +2158,15 @@ def test_the_documents_leave_out_not_classified_and_empty_unless_asked(monkeypat
         monkeypatch.setattr(visuals, name, lambda *args, **kwargs: [])
     monkeypatch.setattr(export, 'root_cause_table_panels', lambda value: [])
     monkeypatch.setattr(export, 'detail_tables', lambda progress: [])
-    life = {'phases': [{'key': 'analysis_status', 'empty': 5, 'items': []}]}
+    life = {'phases': [{'key': 'analysis_status', 'empty': 5, 'items': [{'value': 'Finished', 'count': 2}, {'value': 'Rejected', 'count': 0}]}]}
     export.report_panels({}, [], {'granularity': 'month'}, {'root_causes': [stats], 'lifecycle': life})
     assert drawn['root']['columns'] == ['RF'] and drawn['life']['phases'][0]['empty'] == 0
+    assert [item['value'] for item in drawn['life']['phases'][0]['items']] == ['Finished']
     drawn.clear()
     export.report_panels({}, [], {'granularity': 'month'}, {'root_causes': [stats], 'lifecycle': life,
-                                                            'show_not_classified': True, 'show_empty': True})
+                                                            'show_not_classified': True, 'show_empty': True, 'show_unused': True})
     assert drawn['root'] is stats and drawn['life']['phases'][0]['empty'] == 5
+    assert len(drawn['life']['phases'][0]['items']) == 2
 
 
 @pytest.mark.parametrize('no_team_exists', [False, True])

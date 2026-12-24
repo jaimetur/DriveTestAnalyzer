@@ -493,7 +493,11 @@ A click on a card shows its calls.
 - **Stalled Open Calls:** the calls assigned or under analysis without changes for the longest, with status, Operator, Campaign, City and days; click one to open it.
 
 > [!TIP]
-> **Show Empty Status**, above the phase cards, is unchecked by default. Check it to add the calls without a value (**Empty**) and give the shares of every call in a queue; **Export PPT** and **Export Word** follow it, and the reports of [Reporting](reporting.md) have an option of their own, unchecked by default.
+> Above the phase cards, two switches, unchecked by default:
+> - **Show Empty Status** adds the calls without a value (**Empty**) and gives the shares of every call in a queue.
+> - **Show Values without Calls** lists also the values no call has (most of the Implementation Proposals).
+>
+> **Export PPT** and **Export Word** follow them, and the reports of [Reporting](reporting.md) have options of their own, unchecked by default.
 
 **Status Rules** opens the rules from the panel (for every user; admins and super-admins change them).
 

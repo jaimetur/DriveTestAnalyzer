@@ -226,7 +226,7 @@ def _module_options(section: str) -> dict[str, Any]:
                 'environments': []}
     if section == 'non_qualified_calls':
         return {'granularity': 'week', 'open_only': False, 'include_suggestions': True, 'show_not_classified': False,
-                'show_empty': False}
+                'show_empty': False, 'show_unused': False}
     if section == 'designs':
         return {'auto_comments': 'off'}
     if section == 'dataset_analysis':
@@ -294,6 +294,7 @@ def _normalize_options(section: str, raw: Any, legacy_campaigns: Any = None) -> 
             'open_only': bool(raw.get('open_only')),
             'include_suggestions': bool(raw.get('include_suggestions', True)),
             'show_not_classified': bool(raw.get('show_not_classified')), 'show_empty': bool(raw.get('show_empty')),
+            'show_unused': bool(raw.get('show_unused')),
         })
     elif section == 'designs':
         plan = raw.get('iteration')
@@ -907,6 +908,7 @@ DEFINITION_LABELS = {
     'overshoot_km': 'Overshooting beyond (km)', 'grid_metres': 'Map grid (m)', 'granularity': 'Progress periods',
     'open_only': 'Open calls only', 'include_suggestions': 'Count suggested root causes',
     'show_not_classified': 'Show Not classified calls', 'show_empty': 'Show calls without a value in the phases',
+    'show_unused': 'Show values without calls in the phases',
     'aggregation': 'Global Comparison', 'cdf_grouping': 'Global CDF Comparison', 'auto_comments': 'Generated comments',
 }
 
@@ -2247,6 +2249,7 @@ class SectionGenerator:
             'filters': filters, 'granularity': options['granularity'], 'open_only': '1' if options['open_only'] else '',
             'include_suggestions': '1' if options['include_suggestions'] else '',
             'show_not_classified': '1' if options['show_not_classified'] else '', 'show_empty': '1' if options['show_empty'] else '',
+            'show_unused': '1' if options.get('show_unused') else '',
             'components': components, 'compose': False,
         }}
         self.progress('Summarising Non-Qualified Calls')

@@ -374,7 +374,7 @@ def keyed_report_panels(summary: dict[str, Any], breakdowns: list[dict[str, Any]
                       for number, (_title, image) in enumerate(pages, start=1))
     # The Root Cause Sources that compare the sources, then the Root Cause Analysis of each one with its tables. As on
     # the page by default, the charts leave out the Not classified calls and the phases the calls without a value,
-    # unless the options ask for them (Show Not classified, Show Empty Status).
+    # nor the values no call has, unless the options ask for them (Show Not classified, Show Empty Status, Show Values without Calls).
     analysis = [('root', str(stats.get('source') or 'analysts'), *panel) for stats in options.get('root_causes') or []
                 for shown in [stats if options.get('show_not_classified') else classified_root_stats(stats)]
                 for panel in (*root_cause_panels(shown), *root_cause_table_panels(shown))]
@@ -398,6 +398,9 @@ def keyed_report_panels(summary: dict[str, Any], breakdowns: list[dict[str, Any]
     life = options.get('lifecycle')
     if life and not options.get('show_empty'):
         life = {**life, 'phases': [{**phase, 'empty': 0} for phase in life.get('phases') or []]}
+    if life and not options.get('show_unused'):
+        life = {**life, 'phases': [{**phase, 'items': [item for item in phase.get('items') or [] if item.get('count')]}
+                                   for phase in life.get('phases') or []]}
     lifecycle = [('lifecycle', _lifecycle_component(title), title, image)
                  for title, image in (lifecycle_panels(life, options.get('sections')) if life else [])]
     return [*[('summary', 'executive', *panel) for panel in executive_summary_panels(summary, breakdowns, options)],
