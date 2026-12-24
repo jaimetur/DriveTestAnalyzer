@@ -1122,3 +1122,42 @@ def test_workspaces_with_rules_of_their_own_lose_the_rule_of_the_logs_without_me
         nq.ensure_nq_tables(core.repository)
         keys = [item['key'] for item in nq_dta_rca.load_rules(core.repository)]
         assert ('l3-no-measurements' in keys) is kept and len(keys) == len(rules) + kept
+
+
+def test_ping_pong_handovers_explain_a_call_only_when_nothing_more_specific_does():
+    radio = {'lte_rsrp': -90.0, 'lte_sinr': 12.0, 'ping_pong': 1}
+    call = {'service': 'data', 'result': 'Failed'}
+    assert evaluate({**call, 'failure_category': 'Interference problem'}, radio)['category'] == 'Interference'
+    assert evaluate(call, {**radio, 'packet_loss': 20.0})['rule_key'] == 'packet-loss'
+    for result in ('Failed', 'Cutoff'):
+        assert evaluate({**call, 'result': result}, radio)['rule_key'] == 'ping-pong'
+
+
+def test_a_call_in_2g_is_coverage_only_where_the_lte_of_the_operator_is_weak():
+    call = {'service': 'data', 'result': 'Failed'}
+    found = evaluate(call, {'rat': 'GSM', 'area_lte_rsrp': -114.0, 'area_tests': 8})
+    assert (found['rule_key'], found['category'], found['cause']) == ('legacy-technology-coverage', 'Coverage', 'DL coverage')
+    for around in ({}, {'area_lte_rsrp': -95.0, 'area_tests': 8}, {'area_lte_rsrp': -114.0, 'area_tests': 2}):
+        assert evaluate(call, {'rat': 'GSM', **around})['rule_key'] == 'legacy-technology'
+
+
+def test_workspaces_with_rules_of_their_own_take_the_new_place_of_the_ping_pongs_once(client, tmp_path):
+    setup_calls(client, tmp_path)
+    pongs = ('nr-ping-pong', 'ping-pong')
+    defaults = nq_dta_rca.default_rules()
+    former = [rule for rule in defaults if rule['key'] not in (*pongs, 'legacy-technology-coverage')]
+    place = [rule['key'] for rule in former].index('nr-bler') + 1
+    former[place:place] = [rule for rule in defaults if rule['key'] in pongs]
+    # An admin who had moved them keeps their place.
+    moved = [rule for rule in former if rule['key'] in pongs] + [rule for rule in former if rule['key'] not in pongs]
+    for rules, first in ((former, False), (moved, True)):
+        core.repository.set_workspace_state(nq_dta_rca.RULES_STATE_KEY, json.dumps(rules))
+        core.repository.set_workspace_state(nq.ANALYSIS_CENTER_V63_STATE_KEY, '')
+        core.repository.set_workspace_state(nq.SCHEMA_STATE_KEY, '')
+        nq.ensure_nq_tables(core.repository)
+        keys = [rule['key'] for rule in nq_dta_rca.load_rules(core.repository)]
+        assert keys.index('legacy-technology-coverage') + 1 == keys.index('legacy-technology')
+        if first:
+            assert tuple(keys[:2]) == pongs
+        else:
+            assert keys == [rule['key'] for rule in defaults]

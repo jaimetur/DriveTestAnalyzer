@@ -135,6 +135,10 @@ The default rules of the DT Analyzer RCA, in the order they are tried. *All* rul
 > [!NOTE]
 > **Good radio** means that the radio was measured and no radio rule took the call: without radio values neither the Cutoff tests nor the Voice failures with good radio are given a cause.
 
+> [!NOTE]
+> - **Ping-pong handovers** come almost last: the tests that go well have them nearly as often as those that fail, so they explain a call only when nothing more specific does.
+> - **2G or 3G** is Coverage where the operator has only weak LTE to go back to, and Mobility elsewhere.
+
 | # | Rule | Services | When | Root Category · Root Cause (Root Technology) |
 | --- | --- | --- | --- | --- |
 | | **What the provider reports of the device and a foreign network, and the lack of resources** | | | |
@@ -201,52 +205,53 @@ The default rules of the DT Analyzer RCA, in the order they are tried. *All* rul
 | 57 | Poor NR coverage of the B side | Voice, Speech | B side NR RSRP (average) < −110 dBm | Coverage · DL coverage (5G - NR) |
 | 58 | LTE interference on the B side | Voice, Speech | B side LTE SINR (average) < 0 dB | Interference · DL interference (4G - LTE) |
 | 59 | No service (PLMN lost) | All | Failure description contains `no service`, `noservice`, `plmn lost`, `plmn cellsearch` | Coverage · Coverage hole (no service) |
-| 60 | Fallback to 2G or 3G | All | Technologies used contains `gsm`, `umts`, `wcdma`, `hspa`, `2g`, `3g` | Mobility · Inter-RAT transition |
-| 61 | High LTE BLER | All | LTE BLER > 20 % and LTE SINR (average) < 3 dB | Radio Link Quality · High DL BLER (4G - LTE) |
-| 62 | High NR BLER | All | NR BLER > 20 % and NR SINR (average) < 3 dB | Radio Link Quality · High DL BLER (5G - NR) |
+| 60 | In 2G or 3G at a place with weak LTE | All | Technologies used contains `gsm`, `umts`, `wcdma`, `hspa`, `2g`, `3g` and LTE RSRP of the operator at the same place (median) < −110 dBm and Tests of the operator at the same place at other times ≥ 5 | Coverage · DL coverage (4G - LTE) |
+| 61 | Fallback to 2G or 3G | All | Technologies used contains `gsm`, `umts`, `wcdma`, `hspa`, `2g`, `3g` | Mobility · Inter-RAT transition |
+| 62 | High LTE BLER | All | LTE BLER > 20 % and LTE SINR (average) < 3 dB | Radio Link Quality · High DL BLER (4G - LTE) |
+| 63 | High NR BLER | All | NR BLER > 20 % and NR SINR (average) < 3 dB | Radio Link Quality · High DL BLER (5G - NR) |
 | | **Its handovers** | | | |
-| 63 | NR ping-pong handovers | All | Ping-pong handovers ≥ 1, in NR alone | Mobility · Ping-pong handover (5G - NR) |
-| 64 | Ping-pong handovers | All | Ping-pong handovers ≥ 1 | Mobility · Ping-pong handover (4G - LTE) |
-| 65 | NR handover failure | All | Failure description contains `handover` and Failure Technology contains `5g`, `nr` | Mobility · Handover failure (5G - NR) |
-| 66 | Handover failure | All | Failure description contains `handover` or Signalling before the failure (log) contains `handover failure` | Mobility · Handover failure (4G - LTE) |
-| 67 | Inter-RAT transition | All | Failure description contains `inter-rat`, `irat`, `redirection`, `4g -> 5g`, `5g -> 4g` or Inter-RAT moves before the failure (log) ≥ 1 | Mobility · Inter-RAT transition |
+| 64 | NR handover failure | All | Failure description contains `handover` and Failure Technology contains `5g`, `nr` | Mobility · Handover failure (5G - NR) |
+| 65 | Handover failure | All | Failure description contains `handover` or Signalling before the failure (log) contains `handover failure` | Mobility · Handover failure (4G - LTE) |
+| 66 | Inter-RAT transition | All | Failure description contains `inter-rat`, `irat`, `redirection`, `4g -> 5g`, `5g -> 4g` or Inter-RAT moves before the failure (log) ≥ 1 | Mobility · Inter-RAT transition |
 | | **The coverage and interference the provider reports** | | | |
-| 68 | NR coverage reported by the provider | All | Failure description contains `coverage`, `plmn lost`, `no service`, `out of service`, in NR alone | Coverage · DL coverage |
-| 69 | 2G or 3G coverage reported by the provider | All | Failure description contains `coverage`, `plmn lost`, `no service`, `out of service`, in 2G or 3G alone | Coverage · DL coverage |
-| 70 | Coverage reported by the provider | All | Failure description contains `coverage`, `plmn lost`, `no service`, `out of service` | Coverage · DL coverage |
-| 71 | NR uplink interference reported by the provider | All | Failure description contains `ul interference`, `uplink interference`, in NR alone | Interference · UL interference |
-| 72 | Uplink interference reported by the provider | All | Failure description contains `ul interference`, `uplink interference` | Interference · UL interference |
-| 73 | NR interference reported by the provider | All | Failure description contains `interference`, in NR alone | Interference · DL interference |
-| 74 | 2G or 3G interference reported by the provider | All | Failure description contains `interference`, in 2G or 3G alone | Interference · DL interference |
-| 75 | Interference reported by the provider | All | Failure description contains `interference` | Interference · DL interference |
+| 67 | NR coverage reported by the provider | All | Failure description contains `coverage`, `plmn lost`, `no service`, `out of service`, in NR alone | Coverage · DL coverage |
+| 68 | 2G or 3G coverage reported by the provider | All | Failure description contains `coverage`, `plmn lost`, `no service`, `out of service`, in 2G or 3G alone | Coverage · DL coverage |
+| 69 | Coverage reported by the provider | All | Failure description contains `coverage`, `plmn lost`, `no service`, `out of service` | Coverage · DL coverage |
+| 70 | NR uplink interference reported by the provider | All | Failure description contains `ul interference`, `uplink interference`, in NR alone | Interference · UL interference |
+| 71 | Uplink interference reported by the provider | All | Failure description contains `ul interference`, `uplink interference` | Interference · UL interference |
+| 72 | NR interference reported by the provider | All | Failure description contains `interference`, in NR alone | Interference · DL interference |
+| 73 | 2G or 3G interference reported by the provider | All | Failure description contains `interference`, in 2G or 3G alone | Interference · DL interference |
+| 74 | Interference reported by the provider | All | Failure description contains `interference` | Interference · DL interference |
 | | **The causes the provider reports that a poor radio can also bring about (core, identity, IMS, paging, authentication, radio link)** | | | |
-| 76 | Tracking area update | All | Failure description contains `tracking area update` or Signalling before the failure (log) contains `tracking area update reject` | Session & Mobility Management · TAU reject |
-| 77 | Subscriber identity | All | Failure description contains `imsi`, `ue identity cannot be derived` | Registration & Authentication · Subscriber identity (IMSI) |
-| 78 | Bearer deactivated by the network | All | Failure description contains `bearer deactivation`, `deregistered`, `detach request` | Session & Mobility Management · EPS bearer deactivation |
-| 79 | No QCI1 bearer for the call | Voice, Speech | Failure description contains `qci1`, `qci 1` | Voice Core (IMS) · No QCI1 established |
-| 80 | VoLTE or IMS core | Voice, Speech | Failure description contains `volte core`, `ims core`, `ims registration`, `sip`, `server internal error` or SIP error (log) ≥ 400 | Voice Core (IMS) · VoLTE core |
-| 81 | EPS fallback | Voice, Speech | Failure description contains `epsfb`, `eps fallback` | Fallback & Legacy · EPS fallback failure |
-| 82 | Paging | All | Failure description contains `paging` | Radio Signalling · Paging |
-| 83 | Session in GSM | All | Failure description contains `session in gsm` | Fallback & Legacy · WhatsApp session in GSM |
-| 84 | Authentication or registration rejected | All | Failure description contains `authentication`, `authorization`, `registration reject`, `attach reject`, `pdu session establishment reject` or Signalling before the failure (log) contains `authentication reject`, `registration reject`, `attach reject`, `pdu session establishment reject` | Registration & Authentication · Authentication/Authorization |
-| 85 | Radio link failure | All | Failure description contains `radio link failure`, `t310`, `reestablishment`, `random access`, `rach`, `scg failure`, `scgfailure` or Signalling before the failure (log) contains `radio link failure`, `rlf` | Radio Signalling · Radio link failure |
+| 75 | Tracking area update | All | Failure description contains `tracking area update` or Signalling before the failure (log) contains `tracking area update reject` | Session & Mobility Management · TAU reject |
+| 76 | Subscriber identity | All | Failure description contains `imsi`, `ue identity cannot be derived` | Registration & Authentication · Subscriber identity (IMSI) |
+| 77 | Bearer deactivated by the network | All | Failure description contains `bearer deactivation`, `deregistered`, `detach request` | Session & Mobility Management · EPS bearer deactivation |
+| 78 | No QCI1 bearer for the call | Voice, Speech | Failure description contains `qci1`, `qci 1` | Voice Core (IMS) · No QCI1 established |
+| 79 | VoLTE or IMS core | Voice, Speech | Failure description contains `volte core`, `ims core`, `ims registration`, `sip`, `server internal error` or SIP error (log) ≥ 400 | Voice Core (IMS) · VoLTE core |
+| 80 | EPS fallback | Voice, Speech | Failure description contains `epsfb`, `eps fallback` | Fallback & Legacy · EPS fallback failure |
+| 81 | Paging | All | Failure description contains `paging` | Radio Signalling · Paging |
+| 82 | Session in GSM | All | Failure description contains `session in gsm` | Fallback & Legacy · WhatsApp session in GSM |
+| 83 | Authentication or registration rejected | All | Failure description contains `authentication`, `authorization`, `registration reject`, `attach reject`, `pdu session establishment reject` or Signalling before the failure (log) contains `authentication reject`, `registration reject`, `attach reject`, `pdu session establishment reject` | Registration & Authentication · Authentication/Authorization |
+| 84 | Radio link failure | All | Failure description contains `radio link failure`, `t310`, `reestablishment`, `random access`, `rach`, `scg failure`, `scgfailure` or Signalling before the failure (log) contains `radio link failure`, `rlf` | Radio Signalling · Radio link failure |
 | | **The service, once the radio is not the cause** | | | |
-| 86 | DNS | Data | Failure description contains `dns` or DNS success < 100 % or DNS time > 1000 ms | Server & Protocol · DNS |
-| 87 | HTTP or server error | Data | Failure description contains `http`, `server error`, `200 ok` | Server & Protocol · HTTP |
-| 88 | TCP connection | Data | Failure description contains `tcp`, `handshake` or TCP round-trip time > 1000 ms | Server & Protocol · TCP connection errors |
-| 89 | No downlink packets | Data | Failure description contains `no dl packets` | Data Transport · No DL packets |
-| 90 | Packet loss | Data | Failure description contains `packet loss`, `no answer to ping`, `retransmission`, `no answer to hello` or Packet loss > 5 % | Data Transport · Packet loss |
-| 91 | High latency | Data | Failure description contains `latency` or Latency (round-trip time) > 150 ms | Data Transport · Latency |
-| 92 | Data transfer timeout | Data | Failure description contains `timeout` | Data Transport · Data transfer timeout |
-| 93 | NR cell short of resource blocks | Data | Result contains `cutoff` and Radio measured is not empty and NR DL resource blocks used < 25 % | Capacity · Cell overload |
-| 94 | Cell short of resource blocks | Data | Result contains `cutoff` and Radio measured is not empty and LTE DL resource blocks used < 25 % | Capacity · Cell overload |
-| 95 | Low throughput reported by the provider | Data | Failure description contains `low throughput` | Capacity · Low throughput |
-| 96 | Low throughput with good radio | Data | Result contains `cutoff` and Radio measured is not empty | Capacity · Low throughput |
-| 97 | RTP packet loss | Speech | RTP packet loss > 5 % | Data Transport · Packet loss |
-| 98 | Voice failure with good radio | Voice, Speech | Radio measured is not empty | End-to-End · Potential E2E Issue |
-| 99 | End-to-end trace required | All | Failure description contains `e2e` | End-to-End · E2E trace required |
+| 85 | DNS | Data | Failure description contains `dns` or DNS success < 100 % or DNS time > 1000 ms | Server & Protocol · DNS |
+| 86 | HTTP or server error | Data | Failure description contains `http`, `server error`, `200 ok` | Server & Protocol · HTTP |
+| 87 | TCP connection | Data | Failure description contains `tcp`, `handshake` or TCP round-trip time > 1000 ms | Server & Protocol · TCP connection errors |
+| 88 | No downlink packets | Data | Failure description contains `no dl packets` | Data Transport · No DL packets |
+| 89 | Packet loss | Data | Failure description contains `packet loss`, `no answer to ping`, `retransmission`, `no answer to hello` or Packet loss > 5 % | Data Transport · Packet loss |
+| 90 | High latency | Data | Failure description contains `latency` or Latency (round-trip time) > 150 ms | Data Transport · Latency |
+| 91 | Data transfer timeout | Data | Failure description contains `timeout` | Data Transport · Data transfer timeout |
+| 92 | NR cell short of resource blocks | Data | Result contains `cutoff` and Radio measured is not empty and NR DL resource blocks used < 25 % | Capacity · Cell overload |
+| 93 | Cell short of resource blocks | Data | Result contains `cutoff` and Radio measured is not empty and LTE DL resource blocks used < 25 % | Capacity · Cell overload |
+| 94 | Low throughput reported by the provider | Data | Failure description contains `low throughput` | Capacity · Low throughput |
+| 95 | NR ping-pong handovers | All | Ping-pong handovers ≥ 1, in NR alone | Mobility · Ping-pong handover (5G - NR) |
+| 96 | Ping-pong handovers | All | Ping-pong handovers ≥ 1 | Mobility · Ping-pong handover (4G - LTE) |
+| 97 | Low throughput with good radio | Data | Result contains `cutoff` and Radio measured is not empty | Capacity · Low throughput |
+| 98 | RTP packet loss | Speech | RTP packet loss > 5 % | Data Transport · Packet loss |
+| 99 | Voice failure with good radio | Voice, Speech | Radio measured is not empty | End-to-End · Potential E2E Issue |
+| 100 | End-to-end trace required | All | Failure description contains `e2e` | End-to-End · E2E trace required |
 | | **The calls none of them explains** | | | |
-| 100 | Not identified | All | Every call that reaches it | Indeterminate · Unclear |
+| 101 | Not identified | All | Every call that reaches it | Indeterminate · Unclear |
 
 ## Storage and portability
 

@@ -422,13 +422,14 @@ DTA_ERICSSON_STATE_KEY = 'nq_dta_rca_ericsson'
 DTA_ERICSSON_MAX_PENDING = 900
 # Set once the tables and columns of this version exist, so the requests check the schema without writing.
 SCHEMA_STATE_KEY = 'nq_calls_schema'
-SCHEMA_VERSION = '2026-12-24.1'
+SCHEMA_VERSION = '2026-12-24.2'
 ANALYSIS_CENTER_V60_STATE_KEY = 'nq_analysis_center_v60'
 # Tunnel Issue is a Root Cause of Coverage, not of Session & Mobility Management (ticket #283): the catalog of each
 # workspace that still had it there, its calls, their Initial Classification, the DT Analyzer RCA rules, the saved filters
 # and the reviewed equivalences follow once (nq_catalog.MOVED_CAUSES); what they had is kept in NQ_ROOT_MIGRATION_TABLE.
 ANALYSIS_CENTER_V61_STATE_KEY = 'nq_analysis_center_v61'
 ANALYSIS_CENTER_V62_STATE_KEY = 'nq_analysis_center_v62'
+ANALYSIS_CENTER_V63_STATE_KEY = 'nq_analysis_center_v63'
 # Set once the calls removed in a newer CDR were worked out for the calls indexed before them (ticket #211).
 REMOVED_STATE_KEY = 'nq_removed_calls'
 # Indexed call fields that the suggestion rule can read, with their labels.
@@ -1217,6 +1218,10 @@ def ensure_nq_tables(task_repository: Any) -> None:
     if not task_repository.get_workspace_state(ANALYSIS_CENTER_V62_STATE_KEY):
         nq_dta_rca.remove_default_rules(task_repository, 14)
         task_repository.set_workspace_state(ANALYSIS_CENTER_V62_STATE_KEY, '1')
+    if not task_repository.get_workspace_state(ANALYSIS_CENTER_V63_STATE_KEY):
+        nq_dta_rca.move_default_rules(task_repository, 15)
+        nq_dta_rca.add_new_default_rules(task_repository, 15)
+        task_repository.set_workspace_state(ANALYSIS_CENTER_V63_STATE_KEY, '1')
     task_repository.set_workspace_state(SCHEMA_STATE_KEY, SCHEMA_VERSION)
 
 

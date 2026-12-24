@@ -36,7 +36,7 @@ from typing import Any
 
 from src.modules.nq.nq_catalog import canonical_technology, evidence_result, keyword_found, keywords, normalized_text, technology_of
 
-ENGINE_VERSION = 14
+ENGINE_VERSION = 15
 SOURCE_LABEL = 'DT Analyzer RCA'
 RULES_STATE_KEY = 'nq_dta_rca_rules'
 FINGERPRINT_STATE_KEY = 'nq_dta_rca_fingerprint'
@@ -375,14 +375,17 @@ _DEFAULT_RULES: tuple[tuple[str, str, tuple[str, ...], str, tuple[tuple[str, str
     # A call that lost the service: a coverage hole, before the 2G or 3G it fell to.
     ('no-service', 'No service (PLMN lost)', (), 'any', (('failure_text', 'contains', 'no service, noservice, plmn lost, plmn cellsearch'),),
      'Coverage', 'Coverage hole (no service)', ''),
+    # In 2G or 3G where the operator has no good LTE to go back to (its tests there at other times): coverage. Elsewhere
+    # it stayed in or fell to 2G or 3G with LTE around: mobility.
+    ('legacy-technology-coverage', 'In 2G or 3G at a place with weak LTE', (), 'all',
+     (('rat', 'contains', 'gsm, umts, wcdma, hspa, 2g, 3g'), ('area_lte_rsrp', 'lt', WEAK_AREA_RSRP), ('area_tests', 'ge', AREA_MIN_TESTS)),
+     'Coverage', 'DL coverage', 'LTE'),
     ('legacy-technology', 'Fallback to 2G or 3G', (), 'any',
      (('rat', 'contains', 'gsm, umts, wcdma, hspa, 2g, 3g'),), 'Mobility', 'Inter-RAT transition', ''),
     # A high BLER with a low SINR: with a good SINR the failure is rarely the radio link (DNS, TCP and packet loss below).
     ('lte-bler', 'High LTE BLER', (), 'all', (('lte_bler', 'gt', 20), ('lte_sinr', 'lt', 3)), 'Radio Link Quality', 'High DL BLER', 'LTE'),
     ('nr-bler', 'High NR BLER', (), 'all', (('nr_bler', 'gt', 20), ('nr_sinr', 'lt', 3)), 'Radio Link Quality', 'High DL BLER', 'NR'),
-    # Its handovers: back and forth between two cells, then the handover failures.
-    ('nr-ping-pong', 'NR ping-pong handovers', (), 'all', (('ping_pong', 'ge', 1), *_NR), 'Mobility', 'Ping-pong handover', 'NR'),
-    ('ping-pong', 'Ping-pong handovers', (), 'all', (('ping_pong', 'ge', 1),), 'Mobility', 'Ping-pong handover', 'LTE'),
+    # Its handovers: the handover failures and the transitions between technologies.
     ('nr-handover', 'NR handover failure', (), 'all',
      (('failure_text', 'contains', 'handover'), ('failure_technology', 'contains', '5g, nr')), 'Mobility', 'Handover failure', 'NR'),
     ('handover', 'Handover failure', (), 'any',
@@ -453,6 +456,10 @@ _DEFAULT_RULES: tuple[tuple[str, str, tuple[str, ...], str, tuple[tuple[str, str
      (('result', 'contains', 'cutoff'), _MEASURED, ('lte_dl_rb_share', 'lt', 25)), 'Capacity', 'Cell overload', ''),
     ('reported-low-throughput', 'Low throughput reported by the provider', ('data',), 'any',
      (('failure_text', 'contains', 'low throughput'),), 'Capacity', 'Low throughput', ''),
+    # Back and forth between two cells: tests that went well do it almost as often as those that failed, so it explains a
+    # failure only when nothing more specific does (ticket #314).
+    ('nr-ping-pong', 'NR ping-pong handovers', (), 'all', (('ping_pong', 'ge', 1), *_NR), 'Mobility', 'Ping-pong handover', 'NR'),
+    ('ping-pong', 'Ping-pong handovers', (), 'all', (('ping_pong', 'ge', 1),), 'Mobility', 'Ping-pong handover', 'LTE'),
     # The radio measured and none of the rules above: a test cut off for its time, a call that failed with good radio.
     ('low-throughput', 'Low throughput with good radio', ('data',), 'all', (('result', 'contains', 'cutoff'), _MEASURED),
      'Capacity', 'Low throughput', ''),
@@ -773,6 +780,8 @@ ADDED_RULES = {
     9: tuple(key for key in SIDE_RULE_KEYS if key.endswith('-weak-coverage')),
     # A UE on a foreign network is interference; a call that lost the service a coverage hole.
     11: ('foreign-network', 'no-service'),
+    # A call in 2G or 3G where the LTE of the operator is weak is coverage.
+    15: ('legacy-technology-coverage',),
 }
 # The rules of what the provider reports outside the radio that version 11 moved after the radio (ticket #226).
 TEXT_RULE_KEYS = ('subscriber-identity', 'tracking-area-update', 'bearer-deactivation', 'qci1', 'ims-core', 'eps-fallback', 'paging',
@@ -789,7 +798,9 @@ MOVED_RULES = {8: ((NETWORK_RULE_KEYS, 'session-in-gsm', 'authentication'),
               11: ((TEXT_RULE_KEYS, SIDE_RULE_KEYS[-1], 'reported-interference'),
                    (('subscriber-identity',), 'reported-interference', 'tracking-area-update'),
                    (('authentication',), 'access-rejected', 'session-in-gsm'),
-                   (('radio-link',), 'handover', 'authentication'))}
+                   (('radio-link',), 'handover', 'authentication')),
+              # The ping-pong handovers after every cause more specific than them (ticket #314).
+              15: ((('nr-ping-pong', 'ping-pong'), 'nr-bler', 'reported-low-throughput'),)}
 # The default rules each version of the engine changed, with their conditions before it: a workspace whose rule is still
 # as it was takes the new conditions, a rule an admin changed is kept as it is.
 CHANGED_RULES = {
