@@ -981,7 +981,7 @@
         const field = breakdown.field;
         const label = field === 'service' ? (SERVICE_LABELS[item.value] || item.value)
           : field === 'campaign' && item.value ? campaignLabel(item.value)
-            : item.label || item.value || (field === 'team' ? 'Unassigned' : field.startsWith('field:') ? 'Empty'
+            : item.label || item.value || (field === 'team' ? 'Unassigned'
               : field === 'root_cause' ? NO_CAUSE : NOT_CLASSIFIED);
         const row = node('button', undefined, 'nq-bar');
         row.type = 'button';

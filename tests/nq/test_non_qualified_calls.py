@@ -1382,7 +1382,8 @@ def test_analysis_fields_are_configured_filled_filtered_required_and_exported(cl
     assert query(client, filters={'fields': {keys['Final Category']: [nq.UNASSIGNED]}})['total'] == 1
     assert query(client, filters={'search': 'in the tunnel'})['total'] == 1
     breakdown = next(item for item in query(client)['breakdowns'] if item['field'] == f"field:{keys['Final Category']}")
-    assert {item['value']: item['count'] for item in breakdown['items']} == {'Poor Coverage LTE': 1, '': 1}
+    # The call without a value is not counted.
+    assert {item['value']: item['count'] for item in breakdown['items']} == {'Poor Coverage LTE': 1}
     sorted_calls = query(client, sort=f"field:{keys['Final Category']}", direction='desc')['calls']
     assert sorted_calls[0]['call_key'] == key
     # Renaming a value follows on every call; a value in use cannot be removed.

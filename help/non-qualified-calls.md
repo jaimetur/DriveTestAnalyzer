@@ -175,7 +175,7 @@ The **Summary** panel is the executive view of the filtered calls: how many are 
 - **Breakdowns:** by Service, Result, Status, Team, Root Domain, Root Category, Root Cause, Failure Classification, Campaign, Operator, Vendor, Region, Cluster and City, six per row, in the colours of the one-slide Executive Summary of PowerPoint and Word (statuses, teams and root domains in their colour, root categories and causes in that of their domain, the rest in a fixed palette).
 - **Campaigns** read as everywhere in the tool (*UK_Q2_SA_2026* reads *26-Q2-SA*; see [Campaign ordering](technical-considerations.md#campaign-ordering)) and still filter by the full campaign.
 - **Drill down:** click a bar to show only that value; again to remove the filter.
-- **Own breakdowns:** fields marked **Summary breakdown** add theirs, in the colours of their values (those of the analysts or derived also drill down).
+- **Own breakdowns:** fields marked **Summary breakdown** add theirs (such as By Analysis Status, By Implementation Status and By Planned Status), in the colours of their values (those of the analysts or derived also drill down). Only the calls with a value count.
 
 ## NQ Prioritization
 

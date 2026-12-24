@@ -7465,14 +7465,15 @@ def query_calls(task_repository: Any, request: dict[str, Any], username: str) ->
             elif field == 'campaign':
                 items.sort(key=lambda item: campaign_sort_key(item['value']))
             breakdowns.append({'field': field, 'label': label, 'items': items})
-        # The catalog fields shown in the Summary, as one more breakdown each.
+        # The catalog fields shown in the Summary, as one more breakdown each. The calls without a value are left out: they are
+        # most of the calls in the fields the analysts fill (read beside the 12 values, as blank or as nothing).
         for index, definition in enumerate(summary_fields):
             values = connection.execute(
                 f"SELECT summary_field_{index} AS value, COUNT(*) AS count "
-                f"FROM ({counted}) GROUP BY value ORDER BY count DESC, value LIMIT 12", counted_params,
+                f"FROM ({counted}) GROUP BY value ORDER BY count DESC, value LIMIT 14", counted_params,
             ).fetchall()
             order = [option['name'] for option in definition['options']] or list(YES_NO)
-            items = [{'value': str(row['value'] or ''), 'count': int(row['count'])} for row in values]
+            items = [{'value': str(row['value']), 'count': int(row['count'])} for row in values if str(row['value'] or '')][:12]
             items.sort(key=lambda item: (order.index(item['value']) if item['value'] in order else len(order), -item['count']))
             breakdowns.append({'field': f"field:{definition['key']}", 'label': f"By {definition['label']}", 'items': items,
                                'colors': {option['name']: option['color'] for option in definition['options'] if option['color']}})
