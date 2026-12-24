@@ -1082,6 +1082,12 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
 .nq-pipeline-group-steps { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: stretch; gap: .5rem; }
 .non-qualified-calls .nq-pipeline-step { display: grid; flex: 1 1 9rem; gap: .1rem; min-width: 8.5rem; min-height: 0; padding: .55rem .75rem; border: 1px solid var(--nq-border); border-top: 5px solid var(--nq-step); border-radius: 12px; background: #fff; color: var(--nq-text); text-align: left; box-shadow: 0 6px 14px rgba(125, 18, 56, .06); }
 .non-qualified-calls .nq-pipeline-step:hover { border-color: var(--nq-step); background: var(--nq-softer); }
+/* Progress View: Open and Analysed side by side, the figures of the follow-up below. */
+.nq-progress-groups { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 4fr); gap: 1.5rem .8rem; padding-top: .8rem; }
+.nq-pipeline-group.is-follow-up { --nq-color: #a08c95; --nq-softer: #fdfbfc; grid-column: 1 / -1; }
+.nq-progress-groups .nq-pipeline-group-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: .6rem; }
+.nq-progress-groups .nq-kpi { align-content: start; }
+@media (max-width: 1000px) { .nq-progress-groups { grid-template-columns: minmax(0, 1fr); } }
 /* The rules of every card start on one line: the status, its calls and their age are as tall in every card. */
 .non-qualified-calls .nq-pipeline-step { align-content: start; }
 .nq-pipeline-head { display: grid; align-content: start; gap: .1rem; min-height: 5.6rem; }
@@ -1592,6 +1598,18 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
   .nq-pipeline-arrow { display: none; }
   .nq-phase-cards { gap: 10px; }
   .nq-progress-section .nq-table-wrap { max-height: 18rem; }
+  .nq-progress-groups { gap: .4rem; padding-top: 0; }
+  .nq-progress-groups .nq-pipeline-group-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* The last card of an odd number, as wide as the frame. */
+  .nq-progress-groups .nq-kpi:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  /* Team and Analyst Workload whole, with nothing to scroll: every row, and the numbers as narrow as they need. */
+  .nq-progress-section .nq-table-wrap:has(> .nq-workload-table) { max-height: none; overflow: hidden; }
+  .nq-workload-table { width: 100%; table-layout: fixed; }
+  .nq-workload-table :is(th, td) { padding: .35rem .3rem; font-size: .76rem; line-height: 1.2; }
+  .nq-workload-table th { font-size: .68rem; letter-spacing: 0; text-transform: none; white-space: nowrap; }
+  .nq-workload-table :is(th, td):first-child { position: static; box-shadow: none; overflow-wrap: anywhere; }
+  .nq-workload-table th:not(:first-child) { width: 2.75rem; box-sizing: border-box; text-align: right; }
+  .nq-workload-table th:nth-child(3) { width: 3.65rem; }
   .nq-stats-table :is(th, td):first-child, .nq-rate-table :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: #fff; box-shadow: 1px 0 0 var(--nq-border); }
   .nq-stats-table thead th:first-child { z-index: 2; background: #f6dbe4; }
   .nq-rate-table thead th:first-child { z-index: 2; background: var(--nq-soft); }

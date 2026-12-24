@@ -2032,6 +2032,8 @@ def test_the_progress_view_counts_the_statuses_the_rules_set(client, tmp_path):
     # #306), in every panel.
     summary, last = progress['summary'], progress['periods'][-1]
     assert (summary['open'], summary['queued_analysed'], summary['queued_closed']) == (len(calls) - 2, 2, 1)
+    # The card of the closed calls in a queue shows them (ticket #318).
+    assert query(client, filters={'state': ['queued_closed']})['total'] == summary['queued_closed']
     assert sum(period['analysed'] for period in progress['periods']) == 2 and last['queued_backlog'] == summary['open']
     assert summary['avg_days_to_analyse'] > 1 and sum(item['count'] for item in progress['aging']) == summary['open']
     assert sum(row['open'] for row in progress['teams']) == summary['open']

@@ -525,6 +525,7 @@ STATUS_STATE_SQL = {
     # Open: not analysed yet (waiting or under analysis); Analysed: past the analysis, the closed calls among them.
     'open': 'status NOT IN ({analysed})', 'analysed': 'status IN ({analysed})',
     'queued_analysed': "(queue <> '' AND status IN ({analysed}))",
+    'queued_closed': "(queue <> '' AND status IN ({closed}))",
 }
 STATE_SQL = {
     'in_queue': "queue <> ''",
@@ -7179,6 +7180,7 @@ def _filter_sql(filters: dict[str, Any], username: str, closed_statuses: list[st
             params.append(json.dumps(list(filters.get('_stalled_keys') or [])))
         elif state in STATUS_STATE_SQL:
             lists = {name: [str(value) for value in filters.get(f'_{name}_statuses') or []] for name in ('waiting', 'first', 'in_queue', 'analysed')}
+            lists['closed'] = list(closed_statuses)
             # Each list in place of its name, its values in the order of the placeholders.
             for name in re.findall(r'\{(\w+)\}', STATUS_STATE_SQL[state]):
                 params.extend(lists[name])

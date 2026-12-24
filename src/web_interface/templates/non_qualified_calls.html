@@ -379,7 +379,7 @@
         <p class="nq-hint">How the filtered calls in a queue of the NQ Prioritization are being followed up: their distribution, how many were attended, moved between statuses, analysed and closed in each period, the age of the open calls (not analysed yet) and the workload of teams, analysts and users. The tracked calls (in no queue) wait for nobody: they are counted apart, in Tracked and the Tracked backlog.</p>
         <label class="nq-page-size">Periods<select id="nq-granularity"><option value="week" selected>Week</option><option value="month">Month</option><option value="quarter">Quarter</option><option value="year">Year</option></select></label>
       </div>
-      <div class="nq-kpis" id="nq-progress-kpis"></div>
+      <div class="nq-progress-groups" id="nq-progress-kpis"></div>
       <div class="nq-pies" id="nq-pies"></div>
       <section class="nq-progress-section">
         <h3 id="nq-timeline-title">Progress per Month</h3>
@@ -388,8 +388,8 @@
       </section>
       <div class="nq-progress-grid">
         <section class="nq-progress-section"><h3>Age of Open Calls</h3><div id="nq-aging"></div></section>
-        <section class="nq-progress-section"><h3>Team Workload</h3><div class="nq-table-wrap"><table class="nq-table nq-stats-table" id="nq-team-workload"></table></div></section>
-        <section class="nq-progress-section"><h3>Analyst Workload</h3><div class="nq-table-wrap"><table class="nq-table nq-stats-table" id="nq-analyst-workload"></table></div></section>
+        <section class="nq-progress-section"><h3>Team Workload</h3><div class="nq-table-wrap"><table class="nq-table nq-stats-table nq-workload-table" id="nq-team-workload"></table></div></section>
+        <section class="nq-progress-section"><h3>Analyst Workload</h3><div class="nq-table-wrap"><table class="nq-table nq-stats-table nq-workload-table" id="nq-analyst-workload"></table></div></section>
         <section class="nq-progress-section"><h3>User Activity</h3><div class="nq-table-wrap"><table class="nq-table nq-stats-table" id="nq-activity"></table></div></section>
       </div>
     </div>

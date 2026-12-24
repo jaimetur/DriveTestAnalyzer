@@ -96,17 +96,36 @@ class Panel:
         return output
 
 
-def _kpi_row(panel: Panel, cards: list[tuple[str, str, str, str]], top: float, height: float, *, compact: bool = False) -> None:
+def _note_lines(panel: Panel, note: str, width: float, most: int) -> list[str]:
+    """The note of a card in up to ``most`` lines; what does not fit stays in the last one, cut when it is drawn."""
+    lines = ['']
+    for word in note.split():
+        longer = f'{lines[-1]} {word}'.strip()
+        if lines[-1] and len(lines) < most and panel.draw.textlength(longer, font=_font(7.5)) > _px(width):
+            lines.append(word)
+        else:
+            lines[-1] = longer
+    return lines
+
+
+def _kpi_row(panel: Panel, cards: list[tuple[str, str, str, str]], top: float, height: float, *, compact: bool = False,
+             start: float = 0.0, room: float | None = None, note_lines: int = 1) -> None:
+    """A row of indicator cards, across the panel or in the ``room`` from ``start``. Compact cards wrap their note in up to
+    ``note_lines`` lines."""
     gap = 0.15 if compact else 0.18
-    width = (panel.width - gap * (len(cards) - 1)) / len(cards)
+    width = ((panel.width if room is None else room) - gap * (len(cards) - 1)) / len(cards)
+    notes = [_note_lines(panel, note, width - 0.24, note_lines) for _label, _value, note, _kind in cards]
+    most = max(len(lines) for lines in notes)
     for index, (label, value, note, kind) in enumerate(cards):
-        left = index * (width + gap)
+        left = start + index * (width + gap)
         # A card names its colour or is coloured as its kind.
         panel.card(left, top, width, height, kind if kind.startswith('#') else KPI_COLORS.get(kind, RASPBERRY))
         if compact:
-            panel.text(left + 0.14, top + 0.15, label.upper(), 7.5, bold=True, color=MUTED, width=width - 0.26)
+            size = next((points for points in (7.5, 7, 6.5) if panel.draw.textlength(label.upper(), font=_font(points, True)) <= _px(width - 0.24)), 6.5)
+            panel.text(left + 0.14, top + 0.15, label.upper(), size, bold=True, color=MUTED, width=width - 0.24)
             panel.text(left + 0.14, top + 0.3, value, 16, bold=True, color=DARK, width=width - 0.26)
-            panel.text(left + 0.14, top + height - 0.22, note, 7.5, color=MUTED, width=width - 0.26)
+            for line, text in enumerate(notes[index]):
+                panel.text(left + 0.14, top + height - 0.2 - 0.12 * (most - 1 - line), text, 7.5, color=MUTED, width=width - 0.24)
             continue
         panel.text(left + 0.16, top + 0.2, label.upper(), 8.5, bold=True, color=MUTED, width=width - 0.3)
         panel.text(left + 0.16, top + 0.42, value, 22, bold=True, color=DARK, width=width - 0.3)
@@ -151,14 +170,15 @@ def _bar_card(panel: Panel, left: float, top: float, width: float, height: float
 
 
 def _donut_card(panel: Panel, left: float, top: float, width: float, height: float, title: str,
-                items: list[tuple[str, int, str]]) -> None:
-    """A donut with the total in its centre and a legend with each value's count and share."""
+                items: list[tuple[str, int, str]], *, small: bool = False) -> None:
+    """A donut with the total in its centre and a legend with each value's count and share. A ``small`` donut stands beside
+    the title, so the legend keeps its rows in a low card."""
     panel.card(left, top, width, height)
     panel.text(left + 0.16, top + 0.14, title, 11, bold=True, color=DARK, width=width - 0.3)
     total = sum(count for _label, count, _color in items)
     # The donut sits under the title and its legend below it, using the whole width of the card.
-    size = min(width - 0.6, (height - 0.55) * 0.5)
-    cx, cy = left + width / 2, top + 0.5 + size / 2
+    size = 0.74 if small else min(width - 0.6, (height - 0.55) * 0.5)
+    cx, cy = (left + width - 0.16 - size / 2, top + 0.14 + size / 2) if small else (left + width / 2, top + 0.5 + size / 2)
     box = [_px(cx - size / 2), _px(cy - size / 2), _px(cx + size / 2), _px(cy + size / 2)]
     thickness = _px(size * 0.17)
     panel.draw.ellipse(box, outline=TRACK, width=thickness)
@@ -169,10 +189,10 @@ def _donut_card(panel: Panel, left: float, top: float, width: float, height: flo
         sweep = count / total * 360
         panel.draw.arc(box, start, start + sweep + 0.4, fill=color, width=thickness)
         start += sweep
-    panel.text(cx, cy, _number(total), 13, bold=True, color=DARK, anchor='mm')
-    legend_top = top + 0.62 + size
-    row = 0.24
-    shown = items[:max(1, int((top + height - 0.1 - legend_top) / row))]
+    panel.text(cx, cy, _number(total), 9 if small else 13, bold=True, color=DARK, anchor='mm')
+    legend_top = top + (1.03 if small else 0.62 + size)
+    row = 0.19 if small else 0.24
+    shown = items[:max(1, int((top + height - 0.1 - legend_top) / row) + small)]
     for index, (label, count, color) in enumerate(shown):
         y = legend_top + index * row
         panel.draw.rounded_rectangle([_px(left + 0.16), _px(y - 0.06), _px(left + 0.28), _px(y + 0.06)], radius=_px(0.03), fill=color)
@@ -285,33 +305,50 @@ def progress_view_panels(progress: dict[str, Any], options: dict[str, Any], gran
     summary = progress.get('summary') or {}
     total = int(summary.get('total') or 0)
     colours = _option_colours(options)
-    cards = [
-        # Every statistic counts the calls in a queue: the tracked calls (in no queue) are shown apart, in the last card.
-        # The follow-up of the prioritized calls with the names and numbers of the page (tickets #172, #173).
-        *_follow_up_cards(int(summary.get('not_attended') or 0) + int(summary.get('in_analysis') or 0), int(summary.get('in_queues') or 0),
-                          str(progress.get('first_status') or ''), int(summary.get('not_attended_assigned') or 0),
-                          int(summary.get('queued_attended', summary.get('attended')) or 0), int(summary.get('in_analysis') or 0),
-                          int(summary.get('queued') or 0), int(summary.get('analysis_finished') or 0), str(progress.get('finished_status') or ''),
-                          implementation=(str(progress.get('implementation_status') or ''), int(summary.get('under_implementation') or 0)),
-                          planning=(str(progress.get('planning_status') or ''), int(summary.get('under_planning') or 0))),
-        ('First Follow-up', _days(summary.get('avg_days_to_first_follow_up')), 'Average from the call', 'team'),
-        ('Time to Analyse', _days(summary.get('avg_days_to_analyse')), 'Average from the call', 'commented'),
-        ('Analysis Rate', f"{float(summary.get('analysis_rate') or 0):.1f}%",
-         f"{_number(summary.get('queued_analysed'))} of {_number(summary.get('queued'))} in a queue analysed · {_number(summary.get('queued_closed'))} closed", 'closed'),
-        ('Activity', _number((summary.get('comments') or 0) + (summary.get('changes') or 0)),
-         f"{_number(summary.get('comments'))} comments · {_number(summary.get('changes'))} changes", ''),
-        *([('Tracked', _number(tracked.get('total')),
-            f"Left out: {_number(tracked.get('not_attended'))} not attended · {_number(tracked.get('analysed'))} analysed", 'commented')]
-          if (tracked := progress.get('tracked')) else []),
+    # Every statistic counts the calls in a queue: the tracked calls (in no queue) are shown apart, in the last card. The
+    # cards stand in the frames of the page: Open and Analysed, each with its total, and the figures of the follow-up.
+    queued = int(summary.get('queued') or 0)
+    _in_queues, not_attended, assigned, analysis, *later, attended = _follow_up_cards(
+        int(summary.get('not_attended') or 0) + int(summary.get('in_analysis') or 0), int(summary.get('in_queues') or 0),
+        str(progress.get('first_status') or ''), int(summary.get('not_attended_assigned') or 0),
+        int(summary.get('queued_attended', summary.get('attended')) or 0), int(summary.get('in_analysis') or 0),
+        queued, int(summary.get('analysis_finished') or 0), str(progress.get('finished_status') or ''),
+        implementation=(str(progress.get('implementation_status') or ''), int(summary.get('under_implementation') or 0)),
+        planning=(str(progress.get('planning_status') or ''), int(summary.get('under_planning') or 0)))
+    analysed, closed = int(summary.get('queued_analysed') or 0), int(summary.get('queued_closed') or 0)
+    tracked = progress.get('tracked')
+    groups = [
+        ('Open', _number(summary.get('open')), f"{_share(int(summary.get('open') or 0), queued)} · waiting or under analysis", RASPBERRY,
+         [not_attended, assigned, analysis]),
+        ('Analysed', _number(analysed), f'{_share(analysed, queued)} · their analysis is done', '#2e8b57',
+         # In the frame of the analysed calls, their notes need not say so.
+         [*((label, value, note.replace(' analysed, ', ' '), kind) for label, value, note, kind in later), ('Closed', _number(closed), f'{_share(closed, queued)} nothing left to do', 'closed')]),
+        ('Follow-up', '', 'times and activity', MUTED, [
+            attended,
+            ('First Follow-up', _days(summary.get('avg_days_to_first_follow_up')), 'Average from the call', 'team'),
+            ('Time to Analyse', _days(summary.get('avg_days_to_analyse')), 'Average from the call', 'commented'),
+            ('Activity', _number((summary.get('comments') or 0) + (summary.get('changes') or 0)),
+             f"{_number(summary.get('comments'))} comments · {_number(summary.get('changes'))} changes", ''),
+            *([('Tracked', _number(tracked.get('total')),
+                f"Left out: {_number(tracked.get('not_attended'))} not attended · {_number(tracked.get('analysed'))} analysed", 'commented')]
+              if tracked else [])]),
     ]
     panels = []
     first = Panel()
-    _kpi_row(first, cards, 0, 1.25)
+    # Open and Analysed in one row, as wide as their cards; the follow-up below.
+    row, between = 0.14, 0.2
+    part = (first.width - between) / max(1, len(groups[0][4]) + len(groups[1][4]))
+    open_width = part * len(groups[0][4])
+    _kpi_frame(first, groups[0], 0, row, open_width)
+    _kpi_frame(first, groups[1], open_width + between, row, first.width - open_width - between)
+    _kpi_frame(first, groups[2], 0, row + 1.29, first.width)
+    donuts_top = row + 2.51
     distributions = progress.get('distributions') or []
     gap = 0.18
     width = (first.width - gap * (len(distributions) - 1)) / max(1, len(distributions))
     for index, distribution in enumerate(distributions):
-        _donut_card(first, index * (width + gap), 1.45, width, first.height - 1.45, distribution['label'], _items(distribution, colours))
+        _donut_card(first, index * (width + gap), donuts_top, width, first.height - donuts_top, distribution['label'], _items(distribution, colours),
+                    small=True)
     panels.append((progress_title(granularity_label, 'Follow-up Overview'), first.png()))
     timeline = _timeline_panel(progress.get('periods') or [], granularity_label)
     if timeline is not None:
@@ -981,6 +1018,28 @@ def _tracked(count: Any) -> str:
     return f' · +{_number(count)} tracked' if count else ''
 
 
+def _frame_title(panel: Panel, left: float, top: float, width: float, name: str, calls: str, label: str, colour: str) -> None:
+    """The title on the border of a frame: its name, its calls (when it has a total) and what they are, one after the other."""
+    count_left = 0.12 + panel.draw.textlength(name.upper(), font=_font(7.5, True)) / DPI + 0.1
+    note_left = count_left + (panel.draw.textlength(calls, font=_font(10, True)) / DPI + 0.1 if calls else 0)
+    label_width = min(width - 0.4, note_left + 0.15 + panel.draw.textlength(label, font=_font(7.5)) / DPI)
+    panel.draw.rounded_rectangle([_px(left + 0.2), _px(top - 0.14), _px(left + 0.2 + label_width), _px(top + 0.14)],
+                                 radius=_px(0.14), fill='white', outline=colour, width=max(2, _px(0.01)))
+    panel.text(left + 0.32, top, name.upper(), 7.5, bold=True, color=MUTED, anchor='lm')
+    if calls:
+        panel.text(left + 0.2 + count_left, top, calls, 10, bold=True, color=DARK, anchor='lm')
+    panel.text(left + 0.2 + note_left, top, label, 7.5, color=MUTED, width=label_width - note_left - 0.05, anchor='lm')
+
+
+def _kpi_frame(panel: Panel, group: tuple[str, str, str, str, list[tuple[str, str, str, str]]], left: float, top: float,
+               width: float) -> None:
+    """A frame of the Progress View with its title and its cards in a row."""
+    name, calls, label, colour, cards = group
+    _dashed_frame(panel, left, top, width, 1.14, colour)
+    _kpi_row(panel, cards, top + 0.2, 0.86, compact=True, start=left + 0.1, room=width - 0.2, note_lines=2)
+    _frame_title(panel, left, top, width, name, calls, label, colour)
+
+
 def _pipeline_panel(lifecycle: dict[str, Any]) -> BytesIO:
     """The indicators and the NQ Call Status pipeline of the page: the statuses of the calls not analysed yet (Open) and
     those of the analysed ones (Analysed, the closed statuses last) in two frames, each card with its calls, share and age and the rules that set it."""
@@ -1076,18 +1135,8 @@ def _pipeline_panel(lifecycle: dict[str, Any]) -> BytesIO:
         if index + 1 == len(steps) or steps[index + 1]['status'] not in names:
             right = x + pad
             _dashed_frame(panel, frame_left, card_top - 0.24, right - frame_left, card_bottom - card_top + 0.36, colour)
-            label = f'{_share(calls, queued)} · {note}{_tracked(tracked)}'
-            # Its name, its calls and what they are, one after the other.
-            count_left = 0.12 + panel.draw.textlength(name_of.upper(), font=_font(7.5, True)) / DPI + 0.1
-            note_left = count_left + panel.draw.textlength(_number(calls), font=_font(10, True)) / DPI + 0.1
-            label_width = min(right - frame_left - 0.4, note_left + 0.15 + panel.draw.textlength(label, font=_font(7.5)) / DPI)
-            panel.draw.rounded_rectangle([_px(frame_left + 0.2), _px(card_top - 0.38), _px(frame_left + 0.2 + label_width),
-                                          _px(card_top - 0.1)], radius=_px(0.14), fill='white', outline=colour,
-                                         width=max(2, _px(0.01)))
-            panel.text(frame_left + 0.32, card_top - 0.24, name_of.upper(), 7.5, bold=True, color=MUTED, anchor='lm')
-            panel.text(frame_left + 0.2 + count_left, card_top - 0.24, _number(calls), 10, bold=True, color=DARK, anchor='lm')
-            panel.text(frame_left + 0.2 + note_left, card_top - 0.24, label, 7.5, color=MUTED, width=label_width - note_left - 0.05,
-                       anchor='lm')
+            _frame_title(panel, frame_left, card_top - 0.24, right - frame_left, name_of, _number(calls),
+                         f'{_share(calls, queued)} · {note}{_tracked(tracked)}', colour)
             frame_left = None
     return panel.png()
 

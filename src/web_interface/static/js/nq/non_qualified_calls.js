@@ -56,7 +56,7 @@
     removed: 'A newer CDR that covers its campaign and day no longer has it: NetCheck removed it after its review',
     qualified: 'Completed in a more recent CDR',
   };
-  const STATE_LABELS = {closed: 'Closed', attended: 'Attended', not_attended: 'Not attended', in_queue: 'In a queue', queued_not_attended: 'Not attended in a queue', in_queues: 'Not Attended', queued_assigned: 'Assigned, not attended yet', queued_analysis: 'Under analysis in a queue', queued_now: 'In Queues', queued_attended: 'Attended', queued_analysed: 'Analysed in a queue', analysed: 'Analysed', tracked: 'Tracked (in no queue)', with_team: 'With team',
+  const STATE_LABELS = {closed: 'Closed', attended: 'Attended', not_attended: 'Not attended', in_queue: 'In a queue', queued_not_attended: 'Not attended in a queue', in_queues: 'Not Attended', queued_assigned: 'Assigned, not attended yet', queued_analysis: 'Under analysis in a queue', queued_now: 'In Queues', queued_attended: 'Attended', queued_analysed: 'Analysed in a queue', queued_closed: 'Closed in a queue', analysed: 'Analysed', tracked: 'Tracked (in no queue)', with_team: 'With team',
     assigned: 'Assigned', commented: 'Commented', labelled: 'With a root cause', suggested: 'Suggested root cause',
     identified: 'RCA identified', not_identified: 'RCA not identified', open: 'Open', stalled: 'Stalled'};
   // Filters set by clicking the Progress View and the Root Cause Analysis; they have no select of their own.
@@ -71,7 +71,7 @@
   // The map of the open call paints the group that filters the list (set once the map is mounted).
   let refreshCallMap = () => {};
   // The values of the Follow-up filter (also set by the indicator cards), in their order.
-  const FOLLOW_UP_STATES = ['attended', 'not_attended', 'in_queues', 'queued_assigned', 'queued_analysis', 'queued_now', 'queued_attended', 'queued_not_attended', 'in_queue', 'tracked', 'open', 'stalled', 'analysed', 'queued_analysed', 'closed', 'with_team', 'assigned', 'commented', 'labelled',
+  const FOLLOW_UP_STATES = ['attended', 'not_attended', 'in_queues', 'queued_assigned', 'queued_analysis', 'queued_now', 'queued_attended', 'queued_not_attended', 'in_queue', 'tracked', 'open', 'stalled', 'analysed', 'queued_analysed', 'queued_closed', 'closed', 'with_team', 'assigned', 'commented', 'labelled',
     'identified', 'not_identified'];
   const HISTORY_LABELS = {status: 'Status', status_auto: 'Status (automatic)', status_mode: 'Status Set', team: 'Team',
     analyst: 'Analyst', reviewer: 'Reviewer', root_domain: 'Root Domain', root_category: 'Root Category', root_cause: 'Root Cause',
@@ -2752,29 +2752,52 @@
     host.replaceChildren(legend, scroller);
     scroller.scrollLeft = scroller.scrollWidth;
   };
+  // The title on the border of a frame of statuses: its name, its calls and what they are; a click shows them.
+  const groupHead = ({name, count = null, base = 0, note, pairs = null}) => {
+    const head = drillCard(node('div', undefined, 'nq-pipeline-group-head'), {pairs});
+    head.append(node('span', name, 'nq-pipeline-name'), ...(count === null ? [] : [node('strong', number(count))]),
+      node('span', count === null ? note : `${percent(count, base)} · ${note}`, 'nq-kpi-note'));
+    return head;
+  };
   const renderProgress = (progress) => {
     const summary = progress.summary;
+    // The rates count only the prioritized calls: the tracked calls (in no queue) are shown apart.
+    const [, notAttended, assigned, analysis, ...later] = followUpCards({inQueues: (summary.not_attended || 0) + (summary.in_analysis || 0), first: summary.in_queues || 0,
+      firstName: progress.first_status, assigned: summary.not_attended_assigned || 0,
+      attended: summary.queued_attended ?? summary.attended, base: summary.queued, analysis: summary.in_analysis || 0,
+      finished: summary.analysis_finished || 0, finishedName: progress.finished_status, framed: true});
+    const attended = later.pop();
+    // The cards in the frames of the pipeline of Lifecycle & Phases: Open and Analysed, each with its total, and the figures
+    // of the follow-up, which are no status.
+    const frame = (kind, head, cards) => {
+      const group = node('div', undefined, `nq-pipeline-group is-${kind}`);
+      const steps = node('div', undefined, 'nq-pipeline-group-steps');
+      steps.append(...cards);
+      group.append(head, steps);
+      return group;
+    };
     $('nq-progress-kpis').replaceChildren(
-      // The rates count only the prioritized calls: the tracked calls (in no queue) are shown apart.
-      ...followUpCards({inQueues: (summary.not_attended || 0) + (summary.in_analysis || 0), first: summary.in_queues || 0,
-        firstName: progress.first_status, assigned: summary.not_attended_assigned || 0,
-        attended: summary.queued_attended ?? summary.attended, base: summary.queued, analysis: summary.in_analysis || 0,
-        finished: summary.analysis_finished || 0, finishedName: progress.finished_status})
-        // Under Implementation and Under Planning after Analysis Finished, before Attended, as in Lifecycle & Phases.
-        .toSpliced(-1, 0, ...(progress.implementation_status ? [drillCard(kpiCard(progress.implementation_status, number(summary.under_implementation || 0),
-          `${percent(summary.under_implementation || 0, summary.queued)} analysed, being evaluated or implemented`, 'team'),
+      frame('open', groupHead({name: 'Open', count: summary.open, base: summary.queued, note: 'waiting or under analysis', pairs: [['state', 'queued_now']]}),
+        [notAttended, assigned, analysis]),
+      frame('analysed', groupHead({name: 'Analysed', count: summary.queued_analysed, base: summary.queued, note: 'their analysis is done', pairs: [['state', 'queued_analysed']]}), [
+        ...later,
+        ...(progress.implementation_status ? [drillCard(kpiCard(progress.implementation_status, number(summary.under_implementation || 0),
+          `${percent(summary.under_implementation || 0, summary.queued)} being evaluated or implemented`, 'team'),
         {pairs: [['status', progress.implementation_status], ['state', 'in_queue']]})] : []),
         ...(progress.planning_status ? [drillCard(kpiCard(progress.planning_status, number(summary.under_planning || 0),
-          `${percent(summary.under_planning || 0, summary.queued)} analysed, the measure planned`, 'commented'),
-        {pairs: [['status', progress.planning_status], ['state', 'in_queue']]})] : [])),
-      drillCard(kpiCard('First Follow-up', days(summary.avg_days_to_first_follow_up), 'Average from the call', 'team'), {pairs: [['state', 'attended']]}),
-      drillCard(kpiCard('Time to Analyse', days(summary.avg_days_to_analyse), 'Average from the call', 'commented'), {pairs: [['state', 'queued_analysed']]}),
-      drillCard(kpiCard('Analysis Rate', `${summary.analysis_rate.toFixed(1)}%`, `${number(summary.queued_analysed)} of ${number(summary.queued)} in a queue analysed · ${number(summary.queued_closed)} closed`, 'closed'), {pairs: [['state', 'queued_analysed']]}),
-      drillCard(kpiCard('Activity', number(summary.comments + summary.changes), `${number(summary.comments)} comments · ${number(summary.changes)} changes · ${number(summary.contributors)} users`), {pairs: [['state', 'attended']]}),
-      // The tracked calls (in no queue), left out of every other statistic of the panel.
-      ...(progress.tracked ? [drillCard(kpiCard('Tracked', number(progress.tracked.total),
-        `Left out: ${number(progress.tracked.not_attended)} not attended · ${number(progress.tracked.analysed)} analysed`, 'commented'),
-      {pairs: [['state', 'tracked']]})] : []),
+          `${percent(summary.under_planning || 0, summary.queued)} the measure planned`, 'commented'),
+        {pairs: [['status', progress.planning_status], ['state', 'in_queue']]})] : []),
+        drillCard(kpiCard('Closed', number(summary.queued_closed), `${percent(summary.queued_closed, summary.queued)} nothing left to do`, 'closed'),
+          {pairs: [['state', 'queued_closed']]})]),
+      frame('follow-up', groupHead({name: 'Follow-up', note: 'times and activity'}), [
+        attended,
+        drillCard(kpiCard('First Follow-up', days(summary.avg_days_to_first_follow_up), 'Average from the call', 'team'), {pairs: [['state', 'attended']]}),
+        drillCard(kpiCard('Time to Analyse', days(summary.avg_days_to_analyse), 'Average from the call', 'commented'), {pairs: [['state', 'queued_analysed']]}),
+        drillCard(kpiCard('Activity', number(summary.comments + summary.changes), `${number(summary.comments)} comments · ${number(summary.changes)} changes · ${number(summary.contributors)} users`), {pairs: [['state', 'attended']]}),
+        // The tracked calls (in no queue), left out of every other statistic of the panel.
+        ...(progress.tracked ? [drillCard(kpiCard('Tracked', number(progress.tracked.total),
+          `Left out: ${number(progress.tracked.not_attended)} not attended · ${number(progress.tracked.analysed)} analysed`, 'commented'),
+        {pairs: [['state', 'tracked']]})] : [])]),
     );
     $('nq-pies').replaceChildren(...progress.distributions.map((distribution) => donut(distribution)));
     const label = GRANULARITY_LABELS[progress.granularity] || 'Week';
@@ -2806,9 +2829,9 @@
     // Analysed: the calls past their analysis (Analysis Finished, Under Implementation, Under Planning or Closed).
     const workload = (rows) => rows.map((row) => [row.name, number(row.open), number(row.analysed || 0), number(row.closed), number(row.total)]);
     const person = (name) => (name === 'Unassigned' ? state.unassigned : name);
-    statsTable($('nq-team-workload'), ['Team', 'In Queue', 'Analysed', 'Closed', 'Total'], workload(progress.teams),
+    statsTable($('nq-team-workload'), ['Team', 'Queue', 'Analysed', 'Closed', 'Total'], workload(progress.teams),
       {drillRow: (index) => [['team', person(progress.teams[index].name)]]});
-    statsTable($('nq-analyst-workload'), ['Analyst', 'In Queue', 'Analysed', 'Closed', 'Total'],
+    statsTable($('nq-analyst-workload'), ['Analyst', 'Queue', 'Analysed', 'Closed', 'Total'],
       workload(progress.analysts.map((row) => ({...row, name: row.name === 'Unassigned' ? row.name : userName(row.name)}))),
       {drillRow: (index) => [['analyst', person(progress.analysts[index].name)]]});
     // Comments: those of the Activity tab and the long texts written in the other tabs of the call.
@@ -3159,7 +3182,7 @@
   // first status, Assigned and Under Analysis); the first status (Not Attended), nobody has them yet; Assigned, given a
   // team or an analyst and not attended yet; Attended, the calls somebody attended,
   // in any later status.
-  const followUpCards = ({inQueues, first, firstName, assigned, attended, analysis, finished, finishedName, base}) => [
+  const followUpCards = ({inQueues, first, firstName, assigned, attended, analysis, finished, finishedName, base, framed = false}) => [
     drillCard(kpiCard('In Queues', number(inQueues), `${percent(inQueues, base)} · ${firstName || 'Not Attended'} ${number(first)} + Assigned ${number(assigned)} + Under Analysis ${number(analysis)}`, 'total'),
       {pairs: [['state', 'queued_now']]}),
     drillCard(kpiCard(firstName || 'Not Attended', number(first), `${percent(first, base)} nobody has them yet`, 'commented'),
@@ -3170,7 +3193,7 @@
     drillCard(kpiCard('Under Analysis', number(analysis), `${percent(analysis, base)} attended, still in their queue`, 'attended'),
       {pairs: [['state', 'queued_analysis']]}),
     // Analysis Finished: the analysis is done and its implementation not decided yet (out of the queues).
-    ...(finishedName ? [drillCard(kpiCard(finishedName, number(finished), `${percent(finished, base)} analysed, implementation not decided yet`, 'closed'),
+    ...(finishedName ? [drillCard(kpiCard(finishedName, number(finished), `${percent(finished, base)} ${framed ? '' : 'analysed, '}implementation not decided yet`, 'closed'),
       {pairs: [['status', finishedName], ['state', 'in_queue']]})] : []),
     drillCard(kpiCard('Attended', number(attended), `${percent(attended, base)} followed up, in any later status`, 'open'),
       {pairs: [['state', 'queued_attended']]}),
@@ -3233,9 +3256,7 @@
         if (index) flow.append(node('span', '→', 'nq-pipeline-arrow'));
         const frame = node('div', undefined, `nq-pipeline-group is-${group.state}`);
         frame.style.flexGrow = String(steps.filter((step) => group.names.includes(step.status)).length);
-        const head = drillCard(node('div', undefined, 'nq-pipeline-group-head'), {pairs: [['state', group.state]]});
-        head.append(node('span', group.name, 'nq-pipeline-name'), node('strong', number(group.count)),
-          node('span', `${percent(group.count, queued)} · ${group.note}${trackedNote(group.tracked)}`, 'nq-kpi-note'));
+        const head = groupHead({name: group.name, count: group.count, base: queued, note: `${group.note}${trackedNote(group.tracked)}`, pairs: [['state', group.state]]});
         hosts[group.state] = node('div', undefined, 'nq-pipeline-group-steps');
         frame.append(head, hosts[group.state]);
         flow.append(frame);

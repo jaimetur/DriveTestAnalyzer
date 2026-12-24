@@ -30,7 +30,7 @@ FILTER_LABELS = (
     ('rca_match', 'RCA → Analysts Classification'), ('version', 'CDR Version'),
 )
 STATE_LABELS = {
-    'closed': 'Closed', 'open': 'Open', 'analysed': 'Analysed', 'queued_analysed': 'Analysed in a queue', 'attended': 'Attended', 'not_attended': 'Not attended', 'with_team': 'With team',
+    'closed': 'Closed', 'open': 'Open', 'analysed': 'Analysed', 'queued_analysed': 'Analysed in a queue', 'queued_closed': 'Closed in a queue', 'attended': 'Attended', 'not_attended': 'Not attended', 'with_team': 'With team',
     'assigned': 'Assigned', 'commented': 'Commented', 'labelled': 'With a root cause', 'suggested': 'Suggested root cause',
 }
 FLAG_LABELS = {'open_only': 'Open calls only', 'without_comments': 'Without comments'}
