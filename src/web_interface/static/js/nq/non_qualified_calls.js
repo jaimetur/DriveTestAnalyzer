@@ -115,7 +115,7 @@
     // The table layouts: that of the workspace, that of the user and which one they see; ``layout`` is the one shown.
     layouts: null, layout: {builtin: [], cdr: [], export_cdr: [], fields: [], excel_fields: [], known_fields: [], order: []},
     rateService: '', failureService: '', sections: [], statusRules: [], conditionFields: {}, ruleOperators: {}, fieldSources: {}, trackingRefs: {},
-    rcaRefs: {}, dtaRefs: {}, dtaRca: {}, callFields: [], rcaResults: {}, rcaSources: {}, sourceShown: 'dta',
+    rcaRefs: {}, dtaRefs: {}, dtaRca: {}, callFields: [], rcaResults: {}, rcaSources: {}, sourceShown: 'dta', matrixSource: 'dta',
     // The values each filter offers among the calls of the other filters (null until known: every value).
     available: null, availableSignature: '',
   };
@@ -3404,10 +3404,21 @@
   // How the categories one RCA source maps to relate to the Root Categories the analysts selected.
   const MATRIX_SOURCES = {dta: 'DT Analyzer RCA', netcheck: PROVIDER_RCA, script: 'RadioLogs RCA'};
   const renderMatrix = (insights) => {
-    // (The analysts are not compared with themselves.)
-    const source = state.sourceShown;
-    $('nq-sources-matrix-section').hidden = !MATRIX_SOURCES[source];
-    if (!MATRIX_SOURCES[source]) return;
+    const source = state.matrixSource;
+    $('nq-sources-matrix-tabs').replaceChildren(...Object.entries(MATRIX_SOURCES).map(([key, label]) => {
+      const tab = node('button', label, 'nq-rate-tab');
+      tab.type = 'button';
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-selected', String(key === source));
+      tab.classList.toggle('is-active', key === source);
+      tab.addEventListener('click', () => {
+        state.matrixSource = key;
+        state.sourceShown = key;
+        showSource();
+        renderMatrix(insights);
+      });
+      return tab;
+    }));
     $('nq-sources-matrix-title').textContent = `${MATRIX_SOURCES[source]} → Analysts`;
     const matrix = insights.confusion[source] || {rows: [], columns: [], cells: []};
     const table = $('nq-sources-matrix');
@@ -3510,36 +3521,45 @@
       card.querySelector('h3').after(node('p', note, 'nq-muted nq-hierarchy-note'));
       return card;
     };
-    // The source chosen in the tabs, one at a time: its root domains, categories and causes.
     const mapped = (place) => `Its categories translated onto the ${place}`;
-    const [name, domainNote, categoryNote, causeNote] = {
-      dta: ['DT Analyzer RCA', 'The root domain it finds from the data of the CDR', 'The Root Category it finds from the data of the CDR',
+    const sources = [
+      ['dta', 'DT Analyzer RCA', 'The root domain it finds from the data of the CDR', 'The Root Category it finds from the data of the CDR',
         'Root Category → Root Cause it finds from the data of the CDR; click to drill down'],
-      netcheck: [PROVIDER_RCA, mapped('root domains of the catalog'), mapped('Root Cause Catalog'),
+      ['netcheck', PROVIDER_RCA, mapped('root domains of the catalog'), mapped('Root Cause Catalog'),
         'Failure Category → Subcategory of the CDR; click to drill down'],
-      script: ['RadioLogs RCA', mapped('root domains of the catalog'), mapped('Root Cause Catalog'),
+      ['script', 'RadioLogs RCA', mapped('root domains of the catalog'), mapped('Root Cause Catalog'),
         'Suggested Category → Cause of the RadioLogs RCA; click to drill down'],
-      selected: ['Analysts', 'The root domain of the category the analysts chose', 'The Root Category the analysts chose',
+      ['selected', 'Analysts', 'The root domain of the category the analysts chose', 'The Root Category the analysts chose',
         'Root Category → Root Cause the analysts chose; click to drill down'],
-    }[state.sourceShown];
-    const source = state.sourceShown;
-    const filter = (kind) => `${source === 'selected' ? 'root' : source}_${kind}`;
-    $('nq-sources-cards').replaceChildren(
-      domainCard(`${name} → Root Domain`, domainNote, source, filter('domain')),
-      catalogCard(`${name} → Root Category`, categoryNote, source, filter('category')),
-      hierarchyCard(`${name} → Root Cause`, causeNote, insights.hierarchies[source], source),
-    );
+    ];
+    const fill = (container, build) => $(container).replaceChildren(...sources.map(([source, name, ...notes]) => {
+      const card = build(source, name, notes, `${source === 'selected' ? 'root' : source}_`);
+      card.dataset.nqSourceCard = source;
+      return card;
+    }));
+    fill('nq-sources-domains', (source, name, notes, prefix) => domainCard(`${name} → Root Domain`, notes[0], source, `${prefix}domain`));
+    fill('nq-sources-catalog', (source, name, notes, prefix) => catalogCard(`${name} → Root Category`, notes[1], source, `${prefix}category`));
+    fill('nq-sources-hierarchies', (source, name, notes) => hierarchyCard(`${name} → Root Cause`, notes[2], insights.hierarchies[source], source));
+    showSource();
     renderMatrix(insights);
   };
-  // The insights last read: choosing another source shows it at once.
+  // The insights last read: choosing another source compares it with the analysts at once.
   let sourcesShown = null;
+  // The source chosen in the tabs of narrow screens, the only one they show (wide ones show them all).
+  function showSource() {
+    $('nq-sources-tabs').querySelectorAll('[data-nq-source-tab]').forEach((tab) => {
+      const shown = tab.dataset.nqSourceTab === state.sourceShown;
+      tab.classList.toggle('is-active', shown);
+      tab.setAttribute('aria-selected', String(shown));
+    });
+    root.querySelectorAll('[data-nq-source-card]').forEach((card) => card.classList.toggle('is-shown', card.dataset.nqSourceCard === state.sourceShown));
+    $('nq-sources-matrix-section').classList.toggle('is-analysts', state.sourceShown === 'selected');
+  }
   $('nq-sources-tabs').querySelectorAll('[data-nq-source-tab]').forEach((tab) => tab.addEventListener('click', () => {
     state.sourceShown = tab.dataset.nqSourceTab;
-    $('nq-sources-tabs').querySelectorAll('[data-nq-source-tab]').forEach((other) => {
-      other.classList.toggle('is-active', other === tab);
-      other.setAttribute('aria-selected', String(other === tab));
-    });
-    if (sourcesShown) renderSources(sourcesShown);
+    if (MATRIX_SOURCES[state.sourceShown]) state.matrixSource = state.sourceShown;
+    showSource();
+    if (sourcesShown) renderMatrix(sourcesShown);
   }));
   let sourcesToken = 0;
   async function loadSources() {
