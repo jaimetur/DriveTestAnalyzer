@@ -9420,6 +9420,9 @@ def analyst_fields_progress(state: dict[str, Any] | None) -> dict[str, Any]:
 # in the group starts from them, for every analyst of the workspace.
 GROUP_COPY_STATE_KEY = 'nq_group_copy_selections'
 GROUP_COPY_KEPT = 2000
+# The Root Category and Root Cause of a call, copied together to its group like a field of the analysts (ticket #323).
+ROOT_COPY_FIELD = '@root'
+ROOT_COPY_LABEL = 'Root Category and Root Cause'
 
 
 def group_copy_selection(task_repository: Any, group: dict[str, Any]) -> list[str]:
@@ -9448,13 +9451,15 @@ def remember_group_copy_selection(task_repository: Any, group: dict[str, Any], c
 
 def group_member_rows(task_repository: Any, call_key: str, kind: str, field_key: str) -> dict[str, Any]:
     """The calls of a group of a call to choose those a field is copied to (ticket #185): each with its JOIN_ID, start,
-    place, status and value of the field, the open call first, and the calls chosen the last time."""
+    place, status and value of the field (for ``ROOT_COPY_FIELD``, its Root Category and Root Cause), the open call first,
+    and the calls chosen the last time."""
     group, keys = group_members(task_repository, call_key, kind)
     default = untracked_status(task_repository)
     with task_repository.connection() as connection:
         rows = connection.execute(
             f"SELECT l.call_key, COALESCE(l.join_id, '') AS join_id, COALESCE(l.start_time, '') AS start_time, "
             f"COALESCE(p.place_label, '') AS place_label, COALESCE(t.status, '') AS status, COALESCE(t.analyst, '') AS analyst, "
+            f"COALESCE(t.root_category, '') AS root_category, COALESCE(t.root_cause, '') AS root_cause, "
             f"COALESCE(v.value, '') AS value FROM {NQ_CALL_LATEST_TABLE} l "
             f"JOIN {nq_prioritization.PRIORITY_TABLE} p ON p.call_key = l.call_key "
             f"LEFT JOIN {NQ_CALL_TRACKING_TABLE} t ON t.call_key = l.call_key "
@@ -9462,7 +9467,8 @@ def group_member_rows(task_repository: Any, call_key: str, kind: str, field_key:
             f"WHERE l.call_key IN (SELECT value FROM json_each(?))", (field_key, json.dumps(keys))).fetchall()
     calls = [{'call_key': str(row['call_key']), 'join_id': str(row['join_id']), 'start_time': str(row['start_time']),
               'place': str(row['place_label']), 'status': str(row['status'] or default), 'analyst': str(row['analyst']),
-              'value': str(row['value']), 'current': str(row['call_key']) == call_key} for row in rows]
+              'value': (' · '.join(filter(None, (str(row['root_category']), str(row['root_cause'])))) if field_key == ROOT_COPY_FIELD
+                        else str(row['value'])), 'current': str(row['call_key']) == call_key} for row in rows]
     calls.sort(key=lambda item: (not item['current'], item['start_time'], item['call_key']))
     remembered = [key for key in group_copy_selection(task_repository, group) if key in set(keys) and key != call_key]
     return {'group': group, 'calls': calls, 'selected': remembered}
@@ -12583,6 +12589,9 @@ def install_non_qualified_calls_routes(core: Any) -> None:
         group: str = ''
         field: str = ''
         value: str = ''
+        # The values copied when the field is ROOT_COPY_FIELD (ticket #323).
+        root_category: str = ''
+        root_cause: str = ''
         # The calls of the group to copy to (ticket #185); the open call always takes the value.
         call_keys: list[str] = Field(default_factory=list)
 
@@ -13775,11 +13784,22 @@ def install_non_qualified_calls_routes(core: Any) -> None:
 
     @core.app.post('/api/non-qualified-calls/calls/{call_key}/copy-to-group')
     def nq_copy_field_to_group(call_key: str, payload: GroupCopyPayload, request: Request, user=Depends(editor_user)) -> JSONResponse:
-        """The value of a field of the analysts copied to every call of the hotspot, cluster or time window of the call."""
+        """The value of a field of the analysts, or the Root Category and Root Cause, copied to the calls chosen of the
+        hotspot, cluster or time window of the call."""
         repository = workspace_repository(user)
-        definition = next((field for field in list_fields(repository) if field['key'] == payload.field), None)
-        if definition is None or definition['source'] != 'user':
-            raise HTTPException(400, 'Choose a field the analysts fill.')
+        if payload.field == ROOT_COPY_FIELD:
+            # Only what the call has: a category without a cause keeps the causes of that category in the other calls.
+            changes: dict[str, Any] = {name: value.strip() for name, value in (
+                ('root_category', payload.root_category), ('root_cause', payload.root_cause)) if value.strip()}
+            if not changes:
+                raise HTTPException(400, 'Choose the Root Category or Root Cause of the call first.')
+            label, value = ROOT_COPY_LABEL, ' · '.join(changes.values())
+        else:
+            definition = next((field for field in list_fields(repository) if field['key'] == payload.field), None)
+            if definition is None or definition['source'] != 'user':
+                raise HTTPException(400, 'Choose a field the analysts fill.')
+            changes = {'fields': {payload.field: payload.value}}
+            label, value = definition['label'], payload.value
         group, members = translate(lambda: group_members(repository, call_key, payload.group))
         chosen = [key for key in dict.fromkeys(payload.call_keys) if key in set(members) and key != call_key]
         if not chosen:
@@ -13788,13 +13808,13 @@ def install_non_qualified_calls_routes(core: Any) -> None:
         remember_group_copy_selection(repository, group, chosen)
         report: dict[str, dict[str, list[str]]] = {}
         before = analyst_fill_states(repository, keys)
-        changed = translate(lambda: update_tracking(repository, keys, {'fields': {payload.field: payload.value}}, user.username,
+        changed = translate(lambda: update_tracking(repository, keys, changes, user.username,
                                                     set(workspace_users()), report=report))
         tell_reviewers(request, user, repository, before, report)
         log_action(repository, user, 'nq_field_copied_to_group', {
             **nq_app_events.call_identity(repository, call_key), 'group': f"{GROUP_EVENT_LABELS.get(group['kind'], group['kind'])} {group['id']}",
-            'group_calls': group['calls'], 'chosen_calls': len(chosen), 'field': definition['label'],
-            'value': nq_app_events.short_text(payload.value),
+            'group_calls': group['calls'], 'chosen_calls': len(chosen), 'field': label,
+            'value': nq_app_events.short_text(value),
             'changed': len(changed), 'join_ids': nq_app_events.join_ids(repository, changed)})
         return JSONResponse({'changed': len(changed), 'group': group, 'call': call_detail(repository, call_key)})
 

@@ -1873,3 +1873,45 @@ def test_a_field_of_the_analysts_is_copied_to_the_calls_chosen_of_a_group_of_the
                            json={'group': 'hotspot', 'field': 'description', 'value': 'x', 'call_keys': chosen}).status_code == 400
     assert client.post(f'/api/non-qualified-calls/calls/{key}/copy-to-group',
                        json={'group': 'nowhere', 'field': 'description', 'value': 'x', 'call_keys': chosen}).status_code == 400
+
+
+def test_the_root_category_and_cause_are_copied_together_to_the_calls_chosen_of_a_group(prioritized):
+    client = prioritized['client']
+    rows = priority_rows()
+    key, row = next((key, row) for key, row in rows.items() if (row['cluster_size'] or 0) >= 2)
+    others = [other_key for other_key, other in sorted(rows.items()) if other['cluster_key'] == row['cluster_key'] and other_key != key]
+    chosen = others[:1]
+    catalog = nq.list_root_causes(core.repository)
+    causes = [item for item in catalog['causes'] if item['category']]
+    cause = causes[0]
+    other_cause = next(item for item in causes if item['category'] != cause['category'])
+
+    def copy(**values):
+        return client.post(f'/api/non-qualified-calls/calls/{key}/copy-to-group',
+                           json={'group': 'hotspot', 'field': '@root', 'call_keys': chosen, **values})
+
+    def roots(call_key):
+        call = client.get(f'/api/non-qualified-calls/calls/{call_key}').json()['call']
+        return call['root_category'], call['root_cause'], call['root_domain']
+
+    before = {member: roots(member) for member in others[1:]}
+    # Without a category or a cause there is nothing to copy, and only those of the catalog are.
+    assert copy().status_code == 400
+    assert copy(root_cause='Not in the catalog').status_code == 400
+    response = copy(root_category=cause['category'], root_cause=cause['name'])
+    assert response.status_code == 200, response.text
+    assert response.json()['changed'] == 2
+    assert roots(key) == roots(chosen[0]) and roots(chosen[0])[:2] == (cause['category'], cause['name']) and roots(key)[2]
+    # The calls not chosen keep theirs.
+    assert {member: roots(member) for member in others[1:]} == before
+    listed = client.get(f'/api/non-qualified-calls/calls/{key}/group-calls', params={'group': 'hotspot', 'field': '@root'}).json()
+    assert listed['selected'] == chosen
+    assert next(item for item in listed['calls'] if item['call_key'] == chosen[0])['value'] == f"{cause['category']} · {cause['name']}"
+    event = next(item for item in core.repository.list_logs() if item['action'] == 'nq_field_copied_to_group')
+    details = json.loads(event['details'])
+    assert details['field'] == 'Root Category and Root Cause' and details['value'] == f"{cause['category']} · {cause['name']}"
+    # A category alone keeps a cause of that category, and drops one of another.
+    assert copy(root_category=cause['category']).status_code == 200
+    assert roots(chosen[0])[:2] == (cause['category'], cause['name'])
+    assert copy(root_category=other_cause['category']).status_code == 200
+    assert roots(chosen[0])[:2] == (other_cause['category'], '')
