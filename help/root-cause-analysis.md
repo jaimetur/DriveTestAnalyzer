@@ -38,7 +38,7 @@ The **RCA** tab of a call (see [Tabs of the call](non-qualified-calls.md#tabs-of
 
 - **Analysts Classification** subpanel:
   - **Initial Classification:** fields such as Initial Root Category and Initial Root Cause, saved with **Save RCA**.
-  - **Final Root Cause Decision:** the selected Root Category and Root Cause, and the [recommendation](#root-cause-recommendation) with its confidence and sources (**Accept** sets it).
+  - **Final Root Cause Decision:** the selected Root Category and Root Cause, and the [recommendation](#root-cause-recommendation) with its confidence and sources (**Accept** sets it). In a call of a hotspot, cluster or time window, the **Copy to group** icon sets both in the [calls of the group you choose](non-qualified-calls.md#tabs-of-the-call).
   - **A card per source** (the DT Analyzer RCA rule first, then NetCheck category → subcategory, RadioLogs RCA category → cause) with the catalog values it maps to and **Use as Final Decision** (green, at its foot). **See the evidence ↓**, just above the footer divider (aligned across the cards), scrolls to its evidence in the subpanel of the source and highlights it.
 - **Values of the RCA sources:** a subpanel per source (**DT Analyzer RCA**, **NetCheck RCA**, **RadioLogs RCA**, in the order of Fields & Sections), four read-only values per row (each RadioLogs RCA pair on one row), last the other columns of the RadioLogs RCA file of the call, named in its colour.
 

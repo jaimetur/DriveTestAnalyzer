@@ -5376,7 +5376,10 @@
     rootField.dataset.origin = 'analyst';
     title.append(' ', originBadge('analyst'));
     if (domain) title.append(' ', domain);
-    rootField.append(title, rootCauseControl(call));
+    const rootControl = rootCauseControl(call);
+    // After the pickers of the category and the cause, before the technology, which is not copied.
+    rootControl.querySelector('.nq-technology-select')?.before(...rootGroupCopy(call));
+    rootField.append(title, rootControl);
     // The phases of the call, each in the colour of its section; a click opens its tab. The first one, RCA
     // Identification, is done once a root category or cause is selected.
     const phases = node('div', undefined, 'nq-phase-strip');
@@ -5914,7 +5917,8 @@
   const groupCopyLabel = (group) => `${GROUP_TITLES[group.kind] || group.kind} ${group.id} (${number(group.calls)} calls)`;
   // The pill inside a field of the analysts: one group is copied to after a confirmation; with several, the same
   // confirmation offers one button per group.
-  const groupCopyPill = (field, call, control) => {
+  // ``copied`` gives what a copy that is not of a field control sends and shows (the Root Category and Root Cause).
+  const groupCopyPill = (field, call, control, copied = null) => {
     const groups = call.groups || [];
     // A small icon, so the value of the field stays readable; what it does is on hover.
     const pill = node('button', undefined, 'nq-group-copy');
@@ -5926,7 +5930,7 @@
     pill.addEventListener('click', async (event) => {
       event.preventDefault();
       event.stopPropagation();
-      const value = controlValue(control);
+      const value = copied ? copied.text : controlValue(control);
       const shown = value ? `“${value.length > 120 ? `${value.slice(0, 117)}…` : value}”` : 'empty';
       let group = groups[0];
       if (groups.length > 1) {
@@ -5984,7 +5988,7 @@
         const pending = changedFields();
         delete pending[field.key];
         const result = await api(`/api/non-qualified-calls/calls/${encodeURIComponent(call.call_key)}/copy-to-group`, {
-          method: 'POST', body: JSON.stringify({group: group.kind, field: field.key, value, call_keys: chosenCalls}),
+          method: 'POST', body: JSON.stringify({group: group.kind, field: field.key, ...(copied ? copied.values : {value}), call_keys: chosenCalls}),
         });
         renderDetail(result.call);
         Object.entries(pending).forEach(([key, pendingValue]) => {
@@ -6006,6 +6010,11 @@
     });
     return pill;
   };
+  // Copy to group for the Root Category and Root Cause of the call, together (ticket #323): beside their pickers in the
+  // call panel, once the call has one of them.
+  const rootGroupCopy = (call) => (state.user.can_edit && (call.groups || []).length && (call.root_category || call.root_cause)
+    ? [groupCopyPill({key: '@root', label: 'Root Category and Root Cause'}, call, null, {text: rootLabel(call.root_category, call.root_cause),
+      values: {root_category: call.root_category || '', root_cause: call.root_cause || ''}})] : []);
   // True once the fields are saved.
   const saveFields = async (call, button) => {
     const changes = changedFields();
@@ -6054,7 +6063,7 @@
     head.append(node('h3', 'Final Root Cause Decision', 'nq-decision-title'), node('p', 'The Root Category, Root Cause and Root Technology of the call; the Root Category follows the category of the Root Cause. Accept the recommendation, use what one source proposes or choose any other value.', 'form-note'));
     const current = node('div', undefined, 'nq-decision-current');
     const pickers = node('div', undefined, 'nq-root-cell');
-    if (state.user.can_edit) pickers.append(rootPickerButton('root_category', call), rootPickerButton('root_cause', call), technologyPicker(call));
+    if (state.user.can_edit) pickers.append(rootPickerButton('root_category', call), rootPickerButton('root_cause', call), ...rootGroupCopy(call), technologyPicker(call));
     else pickers.append(pill('root_category', call.root_category, NOT_CLASSIFIED), pill('root_cause', call.root_cause, NO_CAUSE),
       pill('root_technology', call.root_technology, NO_TECHNOLOGY));
     if (pendingReview(call)) pickers.append(reviewBadge());
